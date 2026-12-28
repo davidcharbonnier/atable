@@ -32,6 +32,7 @@ async fn register(db: &SqlitePool, device: &str, user: &str) {
 struct Phone {
     name: &'static str,
     since: i64,
+    cursor: String,
     made: usize,
     items: BTreeMap<String, Item>,
     outbox: Vec<Op>,
@@ -45,6 +46,7 @@ impl Phone {
         Self {
             name,
             since: 0,
+            cursor: String::new(),
             made: 0,
             items: BTreeMap::new(),
             outbox: Vec::new(),
@@ -127,6 +129,7 @@ impl Phone {
         register(db, self.name, self.name).await;
         let request = Request {
             since: self.since,
+            cursor: self.cursor.clone(),
             ops: self.outbox[..count].to_vec(),
         };
         sync(db, self.name, request).await.unwrap()
@@ -137,6 +140,9 @@ impl Phone {
         let response = self.send(db, count).await;
         self.outbox.drain(..count);
         self.sent = 0;
+        if response.full {
+            self.items.clear();
+        }
         for alias in response.aliases {
             self.items.remove(&alias.alias);
         }
@@ -149,6 +155,7 @@ impl Phone {
         }
         self.notices = response.conflicts;
         self.since = response.revision;
+        self.cursor = response.cursor;
         for op in self.outbox.clone() {
             self.show(&op.action);
         }
@@ -465,6 +472,102 @@ async fn a_refused_delete_returns_the_item_even_if_the_phone_synced_in_between()
 }
 
 #[tokio::test]
+async fn answering_a_notice_that_changed_meanwhile_keeps_it() {
+    let (db, mut a, mut b) = household().await;
+    a.quantity("milk", 4.0);
+    b.quantity("milk", 2.0);
+    settle(&db, &mut a, &mut b).await;
+    b.sync(&db).await;
+    let seen = b.notices[0].id;
+    b.quantity("milk", 2.0); // "Use 2 L"
+    b.act(Action::Dismiss { conflict_id: seen });
+    a.quantity("milk", 5.0);
+    a.sync(&db).await;
+    b.sync(&db).await;
+    assert_eq!((b.amount("milk"), b.kinds()), (Some(5.0), vec!["quantity"]));
+}
+
+#[tokio::test]
+async fn a_later_purchase_does_not_hide_a_refused_delete() {
+    both_orders(
+        |a, b| {
+            a.delete("milk");
+            b.quantity("milk", 3.0);
+            b.check("milk");
+        },
+        |a, b, _| {
+            assert!(b.items["milk"].checked);
+            assert_eq!(a.kinds(), ["delete"]);
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn delete_and_add_again_against_an_edit_leaves_one_line() {
+    both_orders(
+        |a, b| {
+            a.delete("milk");
+            a.add("milk-2", "Milk", Some(2.0));
+            b.quantity("milk", 3.0);
+        },
+        |a, _, _| assert_eq!(a.items.len(), 1),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn an_add_merged_into_a_purchase_it_had_not_seen_is_reported() {
+    both_orders(
+        |a, b| {
+            a.check("milk");
+            b.add("b-milk", "Milk", None);
+        },
+        |a, b, _| {
+            assert!(a.notices.is_empty());
+            assert_eq!(b.kinds(), ["checked"]);
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_restored_backup_replaces_what_phones_hold() {
+    let dir = std::env::temp_dir().join(format!("atable-restore-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name| SqliteConnectOptions::new().filename(dir.join(name));
+    let db = api::open(file("live.db")).await.unwrap();
+    let (mut a, mut b) = (Phone::new("a"), Phone::new("b"));
+    a.add("milk", "Milk", Some(1.0));
+    a.sync(&db).await;
+    sqlx::query("VACUUM INTO ?")
+        .bind(dir.join("backup.db").to_str().unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    a.quantity("milk", 7.0);
+    a.add("eggs", "Eggs", None);
+    a.sync(&db).await;
+    b.sync(&db).await;
+
+    let restored = api::open(file("backup.db")).await.unwrap();
+    // The restored server moves past the revision the phones saw before they reconnect.
+    let mut c = Phone::new("c");
+    for id in ["bread", "jam", "tea"] {
+        c.add(id, id, None);
+    }
+    c.sync(&restored).await;
+    a.sync(&restored).await;
+    b.sync(&restored).await;
+    assert_eq!(a.items, b.items);
+    assert_eq!(a.amount("milk"), Some(1.0));
+    assert!(!a.items.contains_key("eggs") && a.items.contains_key("bread"));
+    db.close().await;
+    restored.close().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
 async fn random_offline_edits_leave_every_phone_with_the_same_list() {
     for seed in 1..=300u64 {
         let db = server().await;
@@ -479,7 +582,7 @@ async fn random_offline_edits_leave_every_phone_with_the_same_list() {
         for step in 0..60 {
             let phone = &mut phones[roll(3)];
             let ids: Vec<String> = phone.items.keys().cloned().collect();
-            let choice = if ids.is_empty() { 0 } else { roll(9) };
+            let choice = if ids.is_empty() { 0 } else { roll(10) };
             let id = ids.get(roll(ids.len().max(1))).cloned().unwrap_or_default();
             match choice {
                 0 => {
@@ -491,6 +594,12 @@ async fn random_offline_edits_leave_every_phone_with_the_same_list() {
                 2 => phone.set(&id, Change::Checked(roll(2) == 0)),
                 3 => phone.set(&id, Change::Name(["Milk", "Eggs"][roll(2)].into())),
                 4 => phone.delete(&id),
+                6 => {
+                    if let Some(notice) = phone.notices.first() {
+                        let conflict_id = notice.id;
+                        phone.act(Action::Dismiss { conflict_id });
+                    }
+                }
                 5 => {
                     // The response is lost.
                     phone.sent += roll(phone.outbox.len() - phone.sent + 1);

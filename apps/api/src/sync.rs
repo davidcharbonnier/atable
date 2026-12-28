@@ -54,6 +54,9 @@ pub struct Op {
 pub struct Request {
     /// Send back what changed after this revision.
     pub since: i64,
+    /// The `cursor` received with that revision.
+    #[serde(default)]
+    pub cursor: String,
     /// Oldest first. A retry must include every change already sent but not yet answered:
     /// the response covers only what changed after `since`.
     #[serde(default)]
@@ -88,6 +91,10 @@ pub struct Conflict {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Response {
     pub revision: i64,
+    /// Send back with `since`.
+    pub cursor: String,
+    /// `items` is the whole list and replaces the phone's copy.
+    pub full: bool,
     pub items: Vec<Item>,
     pub aliases: Vec<Alias>,
     /// All open notices for this person (not only new ones).
@@ -100,6 +107,12 @@ pub async fn sync(
     device: &str,
     request: Request,
 ) -> Result<Response, sqlx::Error> {
+    // A restored backup no longer has the history this phone saw: give it the whole list, and
+    // trust none of what it says it had seen.
+    let stale = request.since > 0
+        && token(&mut *pool.acquire().await?, request.since).await? != request.cursor;
+    let since = if stale { 0 } else { request.since };
+
     // Each change commits on its own: a dropped connection loses nothing already applied.
     for op in &request.ops {
         let mut tx = pool.begin().await?;
@@ -109,25 +122,29 @@ pub async fn sync(
             .await?
             .rows_affected()
             == 1;
-        if new {
-            apply(&mut tx, device, op).await?;
+        // Notice IDs are reused after a restore, so an old dismissal could close another one.
+        let outdated = stale && matches!(op.action, Action::Dismiss { .. });
+        if new && !outdated {
+            let base = if stale { 0 } else { op.base_rev };
+            apply(&mut tx, device, base, &op.action).await?;
         }
         tx.commit().await?;
     }
 
     let mut tx = pool.begin().await?;
-    let revision = sqlx::query_scalar("SELECT value FROM revision")
+    let revision = sqlx::query_scalar("SELECT COALESCE(MAX(rev), 0) FROM revisions")
         .fetch_one(&mut *tx)
         .await?;
+    let cursor = token(&mut tx, revision).await?;
     let items = sqlx::query("SELECT * FROM items WHERE rev > ? ORDER BY created_rev")
-        .bind(request.since)
+        .bind(since)
         .fetch_all(&mut *tx)
         .await?
         .iter()
         .map(|row| Stored::read(row).map(Stored::item))
         .collect::<Result<_, _>>()?;
     let aliases = sqlx::query("SELECT alias, item_id FROM aliases WHERE rev > ?")
-        .bind(request.since)
+        .bind(since)
         .fetch_all(&mut *tx)
         .await?
         .iter()
@@ -164,6 +181,8 @@ pub async fn sync(
     tx.commit().await?;
     Ok(Response {
         revision,
+        cursor,
+        full: since == 0,
         items,
         aliases,
         conflicts,
@@ -179,6 +198,7 @@ struct Stored {
     deleted_by: Option<String>,
     created_by: String,
     created_rev: i64,
+    added: (i64, String),
 }
 
 impl Stored {
@@ -204,6 +224,7 @@ impl Stored {
             deleted_by: r.try_get("deleted_by")?,
             created_by: r.try_get("created_by")?,
             created_rev: r.try_get("created_rev")?,
+            added: (r.try_get("added_rev")?, r.try_get("added_by")?),
         })
     }
 
@@ -220,8 +241,9 @@ impl Stored {
     async fn save(&self, db: &mut SqliteConnection, rev: i64) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT OR REPLACE INTO items (id, name, name_rev, name_by, quantity, qty_rev, qty_by,
-             checked, check_rev, check_by, deleted_by, created_by, created_rev, rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             checked, check_rev, check_by, deleted_by, created_by, created_rev, added_rev,
+             added_by, rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&self.id)
         .bind(&self.name.0)
@@ -236,6 +258,8 @@ impl Stored {
         .bind(&self.deleted_by)
         .bind(&self.created_by)
         .bind(self.created_rev)
+        .bind(self.added.0)
+        .bind(&self.added.1)
         .bind(rev)
         .execute(db)
         .await?;
@@ -248,9 +272,31 @@ fn json(value: &impl Serialize) -> String {
 }
 
 async fn next_rev(db: &mut SqliteConnection) -> Result<i64, sqlx::Error> {
-    sqlx::query_scalar("UPDATE revision SET value = value + 1 RETURNING value")
+    sqlx::query_scalar("INSERT INTO revisions (token) VALUES (hex(randomblob(16))) RETURNING rev")
         .fetch_one(db)
         .await
+}
+
+/// Empty for revision 0 and for one this database never had.
+async fn token(db: &mut SqliteConnection, rev: i64) -> Result<String, sqlx::Error> {
+    let token = sqlx::query_scalar("SELECT token FROM revisions WHERE rev = ?")
+        .bind(rev)
+        .fetch_optional(db)
+        .await?;
+    Ok(token.unwrap_or_default())
+}
+
+/// The line carrying this name. One still to buy wins over a bought one.
+async fn line_named(db: &mut SqliteConnection, name: &str) -> Result<Option<Stored>, sqlx::Error> {
+    let lines = sqlx::query(
+        "SELECT * FROM items WHERE deleted_by IS NULL ORDER BY checked, created_rev DESC",
+    )
+    .fetch_all(db)
+    .await?
+    .iter()
+    .map(Stored::read)
+    .collect::<Result<Vec<_>, _>>()?;
+    Ok(lines.into_iter().find(|item| same_name(&item.name.0, name)))
 }
 
 /// The item an ID stands for, following merged adds.
@@ -296,9 +342,9 @@ async fn notify(
     theirs: String,
 ) -> Result<(), sqlx::Error> {
     let user = user_of(db, device).await?;
+    // A changed notice gets a new ID, so answering the old one cannot close it unread.
     sqlx::query(
-        "INSERT INTO conflicts (item_id, user_id, kind, theirs) VALUES (?, ?, ?, ?)
-         ON CONFLICT (item_id, user_id, kind) DO UPDATE SET theirs = excluded.theirs",
+        "INSERT OR REPLACE INTO conflicts (item_id, user_id, kind, theirs) VALUES (?, ?, ?, ?)",
     )
     .bind(item)
     .bind(user)
@@ -325,15 +371,20 @@ async fn settle(
     Ok(())
 }
 
-async fn apply(db: &mut SqliteConnection, device: &str, op: &Op) -> Result<(), sqlx::Error> {
-    match &op.action {
+async fn apply(
+    db: &mut SqliteConnection,
+    device: &str,
+    base: i64,
+    action: &Action,
+) -> Result<(), sqlx::Error> {
+    match action {
         Action::Add {
             item_id,
             name,
             quantity,
-        } => add(db, device, op.base_rev, item_id, name, quantity).await,
-        Action::Set { item_id, change } => set(db, device, op.base_rev, item_id, change).await,
-        Action::Delete { item_id } => delete(db, device, op.base_rev, item_id).await,
+        } => add(db, device, base, item_id, name, quantity).await,
+        Action::Set { item_id, change } => set(db, device, base, item_id, change).await,
+        Action::Delete { item_id } => delete(db, device, base, item_id).await,
         Action::Dismiss { conflict_id } => {
             let user = user_of(db, device).await?;
             sqlx::query("DELETE FROM conflicts WHERE id = ? AND user_id = ?")
@@ -367,20 +418,10 @@ async fn add(
     if find(db, id).await?.is_some() {
         return Ok(());
     }
-    // One line per name. A line still to buy wins over a bought one.
-    let existing = sqlx::query(
-        "SELECT * FROM items WHERE deleted_by IS NULL ORDER BY checked, created_rev DESC",
-    )
-    .fetch_all(&mut *db)
-    .await?
-    .iter()
-    .map(Stored::read)
-    .collect::<Result<Vec<_>, _>>()?
-    .into_iter()
-    .find(|item| same_name(&item.name.0, name));
+    let existing = line_named(db, name).await?;
 
     let rev = next_rev(db).await?;
-    let Some(item) = existing else {
+    let Some(mut item) = existing else {
         let item = Stored {
             id: id.into(),
             name: (name.into(), rev, device.into()),
@@ -394,6 +435,7 @@ async fn add(
             deleted_by: None,
             created_by: device.into(),
             created_rev: rev,
+            added: (rev, device.into()),
         };
         touch(db, id, device, rev).await?;
         return item.save(db, rev).await;
@@ -406,6 +448,7 @@ async fn add(
         .execute(&mut *db)
         .await?;
     touch(db, &item.id, device, rev).await?;
+    item.added = (rev, device.into());
     // A new revision even if nothing else changes, so the device gets the line it merged into.
     item.save(db, rev).await?;
 
@@ -414,6 +457,9 @@ async fn add(
     let buy_again = item.checked.0 && !unseen(item.checked.1, &item.checked.2);
     if buy_again {
         set(db, device, base, id, &Change::Checked(false)).await?;
+    } else if item.checked.0 {
+        // Bought without this device knowing: it stays bought, but the adder is told.
+        notify(db, &item.id, device, "checked", json(&false)).await?;
     }
     // The new quantity replaces the old one, under the usual conflict rules.
     if quantity.is_some() || (buy_again && !unseen(item.quantity.1, &item.quantity.2)) {
@@ -443,8 +489,24 @@ async fn set(
         if deleter == device || base >= deleted_rev {
             return Ok(());
         }
-        item.deleted_by = None;
         revived_from = Some(deleter);
+        // Added again since: the edit goes to that line, so the name keeps one line.
+        if let Some(line) = line_named(db, &item.name.0).await? {
+            sqlx::query("UPDATE aliases SET item_id = ?, rev = ? WHERE item_id = ?")
+                .bind(&line.id)
+                .bind(rev)
+                .bind(&item.id)
+                .execute(&mut *db)
+                .await?;
+            sqlx::query("INSERT INTO aliases (alias, item_id, rev) VALUES (?, ?, ?)")
+                .bind(&item.id)
+                .bind(&line.id)
+                .bind(rev)
+                .execute(&mut *db)
+                .await?;
+            item = line;
+        }
+        item.deleted_by = None;
     }
     touch(db, &item.id, device, rev).await?;
 
@@ -489,10 +551,18 @@ async fn set(
     match change {
         // Bought: open choices no longer matter.
         Change::Checked(true) if accepted && item.checked.1 == rev => {
-            sqlx::query("DELETE FROM conflicts WHERE item_id = ? AND kind <> 'bought_quantity'")
-                .bind(&item.id)
-                .execute(&mut *db)
-                .await?;
+            // A refused delete is not settled by a purchase: its person must still be told.
+            sqlx::query(
+                "DELETE FROM conflicts WHERE item_id = ?
+                 AND kind NOT IN ('bought_quantity', 'delete')",
+            )
+            .bind(&item.id)
+            .execute(&mut *db)
+            .await?;
+            // Someone asked for it again, unknown to the buyer.
+            if item.added.0 > base && item.added.1 != device {
+                notify(db, &item.id, &item.added.1, "checked", json(&false)).await?;
+            }
             // The buyer had not seen the latest quantity.
             if item.quantity.1 > base && item.quantity.2 != device {
                 notify(
@@ -506,10 +576,14 @@ async fn set(
             }
         }
         Change::Checked(false) if accepted => {
-            sqlx::query("DELETE FROM conflicts WHERE item_id = ? AND kind = 'bought_quantity'")
-                .bind(&item.id)
-                .execute(&mut *db)
-                .await?;
+            // Back on the list: nothing left to tell the buyer, or whoever wanted it back.
+            sqlx::query(
+                "DELETE FROM conflicts WHERE item_id = ?
+                 AND (kind = 'bought_quantity' OR (kind = 'checked' AND theirs = 'false'))",
+            )
+            .bind(&item.id)
+            .execute(&mut *db)
+            .await?;
         }
         Change::Quantity(_) if item.quantity.1 == rev && item.checked.0 && buyer != device => {
             notify(
@@ -523,7 +597,6 @@ async fn set(
         }
         _ => {}
     }
-    // After the purchase cleanup above, so both sync orders tell the person who deleted.
     if let Some(deleter) = revived_from {
         notify(db, &item.id, &deleter, "delete", "null".into()).await?;
     }

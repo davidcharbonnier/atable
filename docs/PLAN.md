@@ -102,7 +102,9 @@ The first change to *reach the server* stays, and the person whose change confli
 | Quantity changed on an item someone else already checked off | Keep it as bought, tell the buyer the new quantity |
 
 - A conflict never blocks the list. If ignored, the first value stays, and the notice disappears once the item is bought.
-- One exception: if someone deletes an item that another person bought without them seeing it, the item stays and the person who deleted it is told, whichever synced first.
+- One exception: a delete that was refused stays reported until dismissed, even once the item is bought. The person who deleted is told whichever synced first.
+- Adding an item that someone bought without the adder knowing leaves it bought, and tells the adder.
+- After a restore from backup, phones take the server's list as it is. Changes still queued on them are treated as made without having seen anything.
 - Phone clocks are never used to decide anything.
 - Several offline edits by one phone to the same field form a chain, so they never conflict with each other. If the chain conflicts with someone else's change, there is one notice, showing the phone's final value.
 - When two added items are combined, later queued edits to either one apply to the combined line.

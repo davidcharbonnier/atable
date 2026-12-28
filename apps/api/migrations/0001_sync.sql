@@ -1,6 +1,6 @@
 -- Every accepted change takes the next revision. Phone clocks are never stored.
-CREATE TABLE revision (value INTEGER NOT NULL);
-INSERT INTO revision VALUES (0);
+-- The random token tells two histories apart: after a restore, revision numbers are reused.
+CREATE TABLE revisions (rev INTEGER PRIMARY KEY, token TEXT NOT NULL);
 
 -- Each field remembers which revision and device last changed it.
 CREATE TABLE items (
@@ -17,6 +17,8 @@ CREATE TABLE items (
     deleted_by TEXT, -- NULL while the item is on the list
     created_by TEXT NOT NULL,
     created_rev INTEGER NOT NULL,
+    added_by   TEXT NOT NULL, -- the last device to add it, first or again
+    added_rev  INTEGER NOT NULL,
     rev        INTEGER NOT NULL
 );
 
