@@ -1,10 +1,14 @@
+pub mod auth;
 pub mod sync;
 
+use std::sync::Arc;
+
 use axum::{
-    Json, Router,
+    Extension, Json, Router,
     extract::State,
     http::StatusCode,
-    routing::{get, post},
+    middleware::from_fn_with_state,
+    routing::{delete, get, post},
 };
 use sqlx::{
     SqlitePool,
@@ -29,19 +33,50 @@ pub async fn open(options: SqliteConnectOptions) -> Result<SqlitePool, sqlx::Err
     Ok(pool)
 }
 
-pub fn router(pool: SqlitePool) -> Router {
+#[derive(Clone)]
+pub struct AppState {
+    pool: SqlitePool,
+    /// `None` until configured: nobody can log in, but logged-in phones keep working.
+    ha: Option<Arc<auth::HomeAssistant>>,
+    pending: auth::Pending,
+}
+
+impl AppState {
+    pub fn new(pool: SqlitePool, ha: Option<auth::HomeAssistant>) -> Self {
+        Self {
+            pool,
+            ha: ha.map(Arc::new),
+            pending: auth::Pending::default(),
+        }
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let private = Router::new()
+        .route("/sync", post(sync_route))
+        .route("/devices", get(auth::devices))
+        .route("/devices/{id}", delete(auth::revoke))
+        .route_layer(from_fn_with_state(state.clone(), auth::require_device));
+
     Router::new()
         .route("/health", get(|| async { StatusCode::OK }))
-        .route("/sync", post(sync_route))
-        .with_state(pool)
+        .route("/auth/login", get(auth::login))
+        .route("/auth/callback", get(auth::callback))
+        .route("/auth/token", post(auth::token))
+        .merge(private)
+        .with_state(state)
 }
 
 async fn sync_route(
-    State(pool): State<SqlitePool>,
+    State(state): State<AppState>,
+    Extension(session): Extension<auth::Session>,
     Json(request): Json<sync::Request>,
 ) -> Result<Json<sync::Response>, StatusCode> {
-    sync::sync(&pool, request).await.map(Json).map_err(|e| {
-        tracing::error!(error = %e, "sync failed");
-        StatusCode::INTERNAL_SERVER_ERROR
-    })
+    sync::sync(&state.pool, &session.device_id, request)
+        .await
+        .map(Json)
+        .map_err(|e| {
+            tracing::error!(error = %e, "sync failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        })
 }

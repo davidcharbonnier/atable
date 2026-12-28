@@ -52,7 +52,6 @@ pub struct Op {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Request {
-    pub device_id: String,
     /// Send back what changed after this revision.
     pub since: i64,
     /// Oldest first. A retry must include every change already sent but not yet answered:
@@ -82,6 +81,8 @@ pub struct Conflict {
     pub item_id: String,
     pub kind: String,
     pub theirs: serde_json::Value,
+    /// Who made the change that stands ("Alex set 4 L"). Absent for `delete`.
+    pub by: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -89,12 +90,16 @@ pub struct Response {
     pub revision: i64,
     pub items: Vec<Item>,
     pub aliases: Vec<Alias>,
-    /// All open notices for this device (not only new ones).
+    /// All open notices for this person (not only new ones).
     pub conflicts: Vec<Conflict>,
 }
 
-pub async fn sync(pool: &SqlitePool, request: Request) -> Result<Response, sqlx::Error> {
-    let device = &request.device_id;
+/// `device` must be registered: notices go to its user.
+pub async fn sync(
+    pool: &SqlitePool,
+    device: &str,
+    request: Request,
+) -> Result<Response, sqlx::Error> {
     // Each change commits on its own: a dropped connection loses nothing already applied.
     for op in &request.ops {
         let mut tx = pool.begin().await?;
@@ -131,18 +136,31 @@ pub async fn sync(pool: &SqlitePool, request: Request) -> Result<Response, sqlx:
             item_id: r.get("item_id"),
         })
         .collect();
-    let conflicts = sqlx::query("SELECT * FROM conflicts WHERE device = ? ORDER BY id")
-        .bind(device)
-        .fetch_all(&mut *tx)
-        .await?
-        .iter()
-        .map(|r| Conflict {
-            id: r.get("id"),
-            item_id: r.get("item_id"),
-            kind: r.get("kind"),
-            theirs: serde_json::from_str(r.get("theirs")).unwrap_or_default(),
-        })
-        .collect();
+    let conflicts = sqlx::query(
+        "SELECT conflicts.*, users.name AS by_name FROM conflicts
+         LEFT JOIN items ON items.id = item_id
+         LEFT JOIN devices ON devices.id = CASE kind
+             WHEN 'name' THEN name_by
+             WHEN 'quantity' THEN qty_by
+             WHEN 'bought_quantity' THEN qty_by
+             WHEN 'checked' THEN check_by
+         END
+         LEFT JOIN users ON users.id = devices.user_id
+         WHERE conflicts.user_id = (SELECT user_id FROM devices WHERE id = ?)
+         ORDER BY conflicts.id",
+    )
+    .bind(device)
+    .fetch_all(&mut *tx)
+    .await?
+    .iter()
+    .map(|r| Conflict {
+        id: r.get("id"),
+        item_id: r.get("item_id"),
+        kind: r.get("kind"),
+        theirs: serde_json::from_str(r.get("theirs")).unwrap_or_default(),
+        by: r.get("by_name"),
+    })
+    .collect();
     tx.commit().await?;
     Ok(Response {
         revision,
@@ -262,6 +280,14 @@ async fn touch(
     Ok(())
 }
 
+async fn user_of(db: &mut SqliteConnection, device: &str) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT user_id FROM devices WHERE id = ?")
+        .bind(device)
+        .fetch_one(db)
+        .await
+}
+
+/// Tells the person using `device`.
 async fn notify(
     db: &mut SqliteConnection,
     item: &str,
@@ -269,12 +295,13 @@ async fn notify(
     kind: &str,
     theirs: String,
 ) -> Result<(), sqlx::Error> {
+    let user = user_of(db, device).await?;
     sqlx::query(
-        "INSERT INTO conflicts (item_id, device, kind, theirs) VALUES (?, ?, ?, ?)
-         ON CONFLICT (item_id, device, kind) DO UPDATE SET theirs = excluded.theirs",
+        "INSERT INTO conflicts (item_id, user_id, kind, theirs) VALUES (?, ?, ?, ?)
+         ON CONFLICT (item_id, user_id, kind) DO UPDATE SET theirs = excluded.theirs",
     )
     .bind(item)
-    .bind(device)
+    .bind(user)
     .bind(kind)
     .bind(theirs)
     .execute(db)
@@ -288,9 +315,10 @@ async fn settle(
     device: &str,
     kind: &str,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM conflicts WHERE item_id = ? AND device = ? AND kind = ?")
+    let user = user_of(db, device).await?;
+    sqlx::query("DELETE FROM conflicts WHERE item_id = ? AND user_id = ? AND kind = ?")
         .bind(item)
-        .bind(device)
+        .bind(user)
         .bind(kind)
         .execute(db)
         .await?;
@@ -307,9 +335,10 @@ async fn apply(db: &mut SqliteConnection, device: &str, op: &Op) -> Result<(), s
         Action::Set { item_id, change } => set(db, device, op.base_rev, item_id, change).await,
         Action::Delete { item_id } => delete(db, device, op.base_rev, item_id).await,
         Action::Dismiss { conflict_id } => {
-            sqlx::query("DELETE FROM conflicts WHERE id = ? AND device = ?")
+            let user = user_of(db, device).await?;
+            sqlx::query("DELETE FROM conflicts WHERE id = ? AND user_id = ?")
                 .bind(conflict_id)
-                .bind(device)
+                .bind(user)
                 .execute(db)
                 .await?;
             Ok(())

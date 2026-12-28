@@ -122,6 +122,7 @@ Checking the Wi-Fi name requires Android's location permission. It is worth it: 
 ### Login
 - "Log in with Home Assistant". The server runs the login, links the HA user and issues its own token per device.
 - Phones stay logged in, so the list works while HA is down.
+- The server keeps no Home Assistant token: it reads who the user is, then gives the token back. So a user removed from HA keeps their logged-in phones until an admin signs them out.
 - There is no separate admin account. While HA is down, new logins wait until it is back.
 - HA admins can sign out a lost phone from the Android app.
 
