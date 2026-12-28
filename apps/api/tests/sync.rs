@@ -39,6 +39,7 @@ struct Phone {
     /// How many queued changes already went out without an answer: a retry includes them all.
     sent: usize,
     notices: Vec<Conflict>,
+    aliases: BTreeMap<String, String>,
 }
 
 impl Phone {
@@ -52,6 +53,7 @@ impl Phone {
             outbox: Vec::new(),
             sent: 0,
             notices: Vec::new(),
+            aliases: BTreeMap::new(),
         }
     }
 
@@ -59,11 +61,28 @@ impl Phone {
         self.made += 1;
         let op = Op {
             id: format!("{}-{}", self.name, self.made),
-            base_rev: self.since,
+            base_rev: self.base_rev(&action),
             action,
         };
         self.show(&op.action);
         self.outbox.push(op);
+    }
+
+    /// The line an ID stands for.
+    fn line<'a>(&'a self, id: &'a str) -> &'a str {
+        self.aliases.get(id).map_or(id, String::as_str)
+    }
+
+    /// As `Op::base_rev` says.
+    fn base_rev(&self, new: &Action) -> i64 {
+        let hidden = self.outbox.iter().filter(|op| {
+            let (Some((a, field)), Some((b, queued))) = (target(new), target(&op.action)) else {
+                return false;
+            };
+            let delete = matches!(new, Action::Delete { .. });
+            self.line(a) == self.line(b) && (delete || queued.is_none() || field == queued)
+        });
+        hidden.map(|op| op.base_rev).fold(self.since, i64::min)
     }
 
     fn show(&mut self, action: &Action) {
@@ -83,7 +102,8 @@ impl Phone {
                 self.items.insert(item_id.clone(), item);
             }
             Action::Set { item_id, change } => {
-                if let Some(item) = self.items.get_mut(item_id) {
+                let id = self.line(item_id).to_string();
+                if let Some(item) = self.items.get_mut(&id) {
                     match change.clone() {
                         Change::Name(v) => item.name = v,
                         Change::Quantity(v) => item.quantity = v,
@@ -92,7 +112,8 @@ impl Phone {
                 }
             }
             Action::Delete { item_id } => {
-                self.items.remove(item_id);
+                let id = self.line(item_id).to_string();
+                self.items.remove(&id);
             }
             Action::Dismiss { conflict_id } => self.notices.retain(|n| n.id != *conflict_id),
         }
@@ -142,6 +163,7 @@ impl Phone {
         self.sent = 0;
         if response.full {
             self.items.clear();
+            self.aliases.clear();
             self.outbox
                 .retain(|op| !matches!(op.action, Action::Dismiss { .. }));
             for op in &mut self.outbox {
@@ -150,6 +172,7 @@ impl Phone {
         }
         for alias in response.aliases {
             self.items.remove(&alias.alias);
+            self.aliases.insert(alias.alias, alias.item_id);
         }
         for item in response.items {
             if item.deleted {
@@ -176,6 +199,15 @@ impl Phone {
 
     fn kinds(&self) -> Vec<&str> {
         self.notices.iter().map(|n| n.kind.as_str()).collect()
+    }
+}
+
+/// The item a change is about and the field it sets, `None` for all of them.
+fn target(action: &Action) -> Option<(&str, Option<std::mem::Discriminant<Change>>)> {
+    match action {
+        Action::Add { item_id, .. } | Action::Delete { item_id } => Some((item_id, None)),
+        Action::Set { item_id, change } => Some((item_id, Some(std::mem::discriminant(change)))),
+        Action::Dismiss { .. } => None,
     }
 }
 
@@ -616,6 +648,57 @@ async fn whoever_added_an_item_is_told_it_was_bought_without_them() {
             b.check("b-eggs");
         },
         |a, _, _| assert_eq!(a.kinds(), ["checked"]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_value_hidden_by_a_queued_change_is_not_overwritten() {
+    for delete in [false, true] {
+        let (db, mut a, mut b) = household().await;
+        a.quantity("milk", 4.0);
+        a.sync(&db).await;
+        b.quantity("milk", 2.0);
+        // 4 L arrives while 2 L is still queued, so the screen never shows it.
+        b.sync_some(&db, 0).await;
+        if delete {
+            b.delete("milk");
+        } else {
+            b.quantity("milk", 3.0);
+        }
+        b.sync(&db).await;
+        assert_eq!(b.amount("milk"), Some(4.0));
+        let mut kinds = b.kinds();
+        kinds.sort();
+        if delete {
+            assert_eq!(kinds, ["delete", "quantity"]);
+        } else {
+            assert_eq!(kinds, ["quantity"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn removing_an_accidental_duplicate_keeps_the_original() {
+    let (db, _, mut b) = household().await;
+    b.add("milk2", "Milk", None);
+    b.delete("milk2");
+    b.sync(&db).await;
+    assert_eq!(b.amount("milk"), Some(1.0));
+    assert_eq!(b.kinds(), ["delete"]);
+}
+
+#[tokio::test]
+async fn a_delete_against_adding_it_again_asks_the_deleter_in_either_order() {
+    both_orders(
+        |a, b| {
+            a.delete("milk");
+            b.add("milk2", "Milk", None);
+        },
+        |a, _, _| {
+            assert_eq!(a.items.len(), 1);
+            assert_eq!(a.kinds(), ["delete"]);
+        },
     )
     .await;
 }

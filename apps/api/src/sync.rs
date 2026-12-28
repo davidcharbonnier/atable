@@ -44,7 +44,10 @@ pub enum Action {
 pub struct Op {
     /// Unique per change, so it can be resent.
     pub id: String,
-    /// The last revision the device had received when the user made the change.
+    /// The last revision the device had received when the user made the change. A queued change
+    /// hides what was received since, so a newer change to the same field keeps the queued one's
+    /// `base_rev`, and a delete takes the lowest among all queued changes to the item. An add
+    /// counts as every field, and aliased IDs are the same item.
     pub base_rev: i64,
     #[serde(flatten)]
     pub action: Action,
@@ -199,7 +202,6 @@ struct Stored {
     quantity: (Option<Quantity>, i64, String),
     checked: (bool, i64, String),
     deleted_by: Option<String>,
-    created_by: String,
     created_rev: i64,
 }
 
@@ -224,7 +226,6 @@ impl Stored {
                 r.try_get("check_by")?,
             ),
             deleted_by: r.try_get("deleted_by")?,
-            created_by: r.try_get("created_by")?,
             created_rev: r.try_get("created_rev")?,
         })
     }
@@ -242,8 +243,8 @@ impl Stored {
     async fn save(&self, db: &mut SqliteConnection, rev: i64) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT OR REPLACE INTO items (id, name, name_rev, name_by, quantity, qty_rev, qty_by,
-             checked, check_rev, check_by, deleted_by, created_by, created_rev, rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             checked, check_rev, check_by, deleted_by, created_rev, rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&self.id)
         .bind(&self.name.0)
@@ -256,7 +257,6 @@ impl Stored {
         .bind(self.checked.1)
         .bind(&self.checked.2)
         .bind(&self.deleted_by)
-        .bind(&self.created_by)
         .bind(self.created_rev)
         .bind(rev)
         .execute(db)
@@ -295,6 +295,26 @@ async fn line_named(db: &mut SqliteConnection, name: &str) -> Result<Option<Stor
     .map(Stored::read)
     .collect::<Result<Vec<_>, _>>()?;
     Ok(lines.into_iter().find(|item| same_name(&item.name.0, name)))
+}
+
+/// Who last deleted a line of this name after `base`, if not `device`.
+async fn deleter_of(
+    db: &mut SqliteConnection,
+    name: &str,
+    device: &str,
+    base: i64,
+) -> Result<Option<String>, sqlx::Error> {
+    let deleted = sqlx::query(
+        "SELECT name, deleted_by FROM items WHERE deleted_by <> ? AND rev > ? ORDER BY rev DESC",
+    )
+    .bind(device)
+    .bind(base)
+    .fetch_all(db)
+    .await?;
+    Ok(deleted
+        .iter()
+        .find(|row| same_name(row.get("name"), name))
+        .map(|row| row.get("deleted_by")))
 }
 
 /// The item an ID stands for, following merged adds.
@@ -437,10 +457,13 @@ async fn add(
             ),
             checked: (false, 0, device.into()),
             deleted_by: None,
-            created_by: device.into(),
             created_rev: rev,
         };
         touch(db, id, device, rev, true).await?;
+        // Someone else deleted it, unknown to this device: they are told it is back.
+        if let Some(deleter) = deleter_of(db, name, device, base).await? {
+            notify(db, id, &deleter, "delete", "null".into()).await?;
+        }
         return item.save(db, rev).await;
     };
 
@@ -626,11 +649,14 @@ async fn delete(
         return Ok(());
     }
     let unseen: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM touches WHERE item_id = ? AND device <> ? AND rev > ?)",
+        // Or the line this ID was merged into, unknown to the device: it meant only its own add.
+        "SELECT EXISTS (SELECT 1 FROM touches WHERE item_id = ?1 AND device <> ?2 AND rev > ?3)
+             OR EXISTS (SELECT 1 FROM aliases WHERE alias = ?4 AND rev > ?3)",
     )
     .bind(&item.id)
     .bind(device)
     .bind(base)
+    .bind(id)
     .fetch_one(&mut *db)
     .await?;
     if unseen {
