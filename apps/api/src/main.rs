@@ -14,17 +14,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = env::var("DATABASE_PATH").unwrap_or_else(|_| "atable.db".into());
     let pool = api::open(SqliteConnectOptions::new().filename(path)).await?;
 
-    // The HA address as phones reach it. HA_INTERNAL_URL, if set, is how the server reaches it.
-    let ha = match env::var("HA_URL") {
-        Ok(url) if !url.is_empty() => {
-            let internal = env::var("HA_INTERNAL_URL").unwrap_or_else(|_| url.clone());
+    // The HA address as phones reach it, and optionally as the server does.
+    let options = options()?;
+    let setting = |var, key: &str| {
+        let value = env::var(var)
+            .ok()
+            .or_else(|| options[key].as_str().map(Into::into));
+        value.filter(|v: &String| !v.is_empty())
+    };
+    let ha = match setting("HA_URL", "ha_url") {
+        Some(url) => {
+            let internal = setting("HA_INTERNAL_URL", "ha_internal_url").unwrap_or(url.clone());
             Some(HomeAssistant {
                 url: url.parse()?,
                 internal_url: internal.parse()?,
             })
         }
-        _ => {
-            tracing::warn!("HA_URL is not set: nobody can log in");
+        None => {
+            tracing::warn!("The Home Assistant address is not set: nobody can log in");
             None
         }
     };
@@ -37,6 +44,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     pool.close().await;
     Ok(())
+}
+
+/// The HA app's Configuration tab, which Supervisor writes to a file. `null` outside HA.
+fn options() -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    match std::fs::read("/data/options.json") {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+        Err(e) => Err(e.into()),
+    }
 }
 
 async fn shutdown() {
