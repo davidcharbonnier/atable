@@ -15,7 +15,6 @@ CREATE TABLE items (
     check_rev  INTEGER NOT NULL,
     check_by   TEXT NOT NULL,
     deleted_by TEXT, -- NULL while the item is on the list
-    created_by TEXT NOT NULL,
     created_rev INTEGER NOT NULL,
     rev        INTEGER NOT NULL
 );
