@@ -140,10 +140,10 @@ The server's API would allow a website later. Decide after the v1 trial, and onl
 - **Next meal sensor.**
 - **Week card:** drag meals between days. Bundled with the integration.
 - **À table dashboard:** a sidebar entry with the week card, next meal and grocery list.
-- **Sunday reminder:** an HA automation sends what is not yet in the Lufa basket through the HA app.
+- **Sunday reminder:** an HA automation sends what is not yet in the Lufa basket to the phones, through HA's own Android app.
 - HA's built-in shopping list is deleted, after copying its items.
 
-Two pieces are installed in HA:
+Two pieces are installed in HA. An "HA app" is what HA used to call an add-on:
 
 | Piece | Contains | Installed from |
 |---|---|---|
@@ -165,9 +165,9 @@ Tools and layout follow [À la carte](https://github.com/davidcharbonnier/alacar
 ```
 apps/api/        Rust server
 apps/mobile/     Expo app (Android)
-ha-app/          HA app packaging for the server
-repository.yaml  lets HA find the app packaging
-docs/          this plan and other documentation
+packaging/ha/    tells HA how to install and run the server (no server code)
+repository.yaml  marks this repository as a source of HA apps
+docs/            this plan and other documentation
 ```
 
 **`atable-ha`**, with its own releases, created in step 4:
