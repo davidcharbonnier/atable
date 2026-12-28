@@ -148,9 +148,11 @@ Two pieces are installed in HA. An "HA app" is what HA used to call an add-on:
 | Piece | Contains | Installed from |
 |---|---|---|
 | HA app | Server and database | HA's app store, after adding the `atable` repository |
-| HA integration | List, calendar, next meal, week card, voice | HACS, from `atable-ha` |
+| HA integration | List, calendar, next meal, week card, voice | HA's Marketplace, by adding the `atable-ha` link |
 
 The HA app announces itself so HA can offer to connect the integration.
+
+The Marketplace replaced HACS in HA 2026.11, so that is the minimum HA version. Adding a repository by link requires connecting a GitHub account to HA once.
 
 ### Backups
 The database is part of HA backups. The app must produce a consistent copy before each backup, and restoring is part of the v1 test.
@@ -173,11 +175,11 @@ docs/            this plan and other documentation
 **`atable-ha`**, with its own releases, created in step 4:
 
 ```
-custom_components/atable/   integration (HACS requires this location)
+custom_components/atable/   integration (the Marketplace requires this location)
 card/                       week card source
 ```
 
-The integration has its own repository because HACS reads a repository's latest release. In a shared one, an Android release would look like an integration update.
+The integration has its own repository because the Marketplace uses a repository's latest GitHub release as the integration's version. In a shared one, an Android release would look like an integration update.
 
 **Same as À la carte**
 - pnpm, Conventional Commits checked by commitlint and lefthook, default branch `master`.
