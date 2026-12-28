@@ -17,16 +17,17 @@ CREATE TABLE items (
     deleted_by TEXT, -- NULL while the item is on the list
     created_by TEXT NOT NULL,
     created_rev INTEGER NOT NULL,
-    added_by   TEXT NOT NULL, -- the last device to add it, first or again
-    added_rev  INTEGER NOT NULL,
     rev        INTEGER NOT NULL
 );
 
 -- Last revision at which a device added or edited an item: a delete must not discard unseen work.
+-- `added_rev` is its last add (first or again), 0 if none: a purchase made without seeing it is
+-- reported to that device.
 CREATE TABLE touches (
     item_id TEXT NOT NULL,
     device  TEXT NOT NULL,
     rev     INTEGER NOT NULL,
+    added_rev INTEGER NOT NULL,
     PRIMARY KEY (item_id, device)
 );
 

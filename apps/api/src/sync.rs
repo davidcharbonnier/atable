@@ -93,7 +93,9 @@ pub struct Response {
     pub revision: i64,
     /// Send back with `since`.
     pub cursor: String,
-    /// `items` is the whole list and replaces the phone's copy.
+    /// `items` is the whole list and replaces the phone's copy. The phone must also set `base_rev`
+    /// to 0 on changes still queued and drop queued `Dismiss`es: they may date from a history
+    /// the server no longer has.
     pub full: bool,
     pub items: Vec<Item>,
     pub aliases: Vec<Alias>,
@@ -110,7 +112,8 @@ pub async fn sync(
     // A restored backup no longer has the history this phone saw: give it the whole list, and
     // trust none of what it says it had seen.
     let stale = request.since > 0
-        && token(&mut *pool.acquire().await?, request.since).await? != request.cursor;
+        && (request.cursor.is_empty()
+            || token(&mut *pool.acquire().await?, request.since).await? != request.cursor);
     let since = if stale { 0 } else { request.since };
 
     // Each change commits on its own: a dropped connection loses nothing already applied.
@@ -198,7 +201,6 @@ struct Stored {
     deleted_by: Option<String>,
     created_by: String,
     created_rev: i64,
-    added: (i64, String),
 }
 
 impl Stored {
@@ -224,7 +226,6 @@ impl Stored {
             deleted_by: r.try_get("deleted_by")?,
             created_by: r.try_get("created_by")?,
             created_rev: r.try_get("created_rev")?,
-            added: (r.try_get("added_rev")?, r.try_get("added_by")?),
         })
     }
 
@@ -241,9 +242,8 @@ impl Stored {
     async fn save(&self, db: &mut SqliteConnection, rev: i64) -> Result<(), sqlx::Error> {
         sqlx::query(
             "INSERT OR REPLACE INTO items (id, name, name_rev, name_by, quantity, qty_rev, qty_by,
-             checked, check_rev, check_by, deleted_by, created_by, created_rev, added_rev,
-             added_by, rev)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+             checked, check_rev, check_by, deleted_by, created_by, created_rev, rev)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(&self.id)
         .bind(&self.name.0)
@@ -258,8 +258,6 @@ impl Stored {
         .bind(&self.deleted_by)
         .bind(&self.created_by)
         .bind(self.created_rev)
-        .bind(self.added.0)
-        .bind(&self.added.1)
         .bind(rev)
         .execute(db)
         .await?;
@@ -316,13 +314,19 @@ async fn touch(
     item: &str,
     device: &str,
     rev: i64,
+    added: bool,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("INSERT OR REPLACE INTO touches (item_id, device, rev) VALUES (?, ?, ?)")
-        .bind(item)
-        .bind(device)
-        .bind(rev)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "INSERT INTO touches (item_id, device, rev, added_rev) VALUES (?, ?, ?, ?)
+         ON CONFLICT (item_id, device) DO UPDATE
+         SET rev = excluded.rev, added_rev = MAX(added_rev, excluded.added_rev)",
+    )
+    .bind(item)
+    .bind(device)
+    .bind(rev)
+    .bind(if added { rev } else { 0 })
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -421,7 +425,7 @@ async fn add(
     let existing = line_named(db, name).await?;
 
     let rev = next_rev(db).await?;
-    let Some(mut item) = existing else {
+    let Some(item) = existing else {
         let item = Stored {
             id: id.into(),
             name: (name.into(), rev, device.into()),
@@ -435,9 +439,8 @@ async fn add(
             deleted_by: None,
             created_by: device.into(),
             created_rev: rev,
-            added: (rev, device.into()),
         };
-        touch(db, id, device, rev).await?;
+        touch(db, id, device, rev, true).await?;
         return item.save(db, rev).await;
     };
 
@@ -447,8 +450,7 @@ async fn add(
         .bind(rev)
         .execute(&mut *db)
         .await?;
-    touch(db, &item.id, device, rev).await?;
-    item.added = (rev, device.into());
+    touch(db, &item.id, device, rev, true).await?;
     // A new revision even if nothing else changes, so the device gets the line it merged into.
     item.save(db, rev).await?;
 
@@ -508,7 +510,7 @@ async fn set(
         }
         item.deleted_by = None;
     }
-    touch(db, &item.id, device, rev).await?;
+    touch(db, &item.id, device, rev, false).await?;
 
     /// The first change to reach the server stays. A device never conflicts with itself.
     fn write<T: Clone + PartialEq>(
@@ -560,8 +562,16 @@ async fn set(
             .execute(&mut *db)
             .await?;
             // Someone asked for it again, unknown to the buyer.
-            if item.added.0 > base && item.added.1 != device {
-                notify(db, &item.id, &item.added.1, "checked", json(&false)).await?;
+            let adders: Vec<String> = sqlx::query_scalar(
+                "SELECT device FROM touches WHERE item_id = ? AND device <> ? AND added_rev > ?",
+            )
+            .bind(&item.id)
+            .bind(device)
+            .bind(base)
+            .fetch_all(&mut *db)
+            .await?;
+            for adder in adders {
+                notify(db, &item.id, &adder, "checked", json(&false)).await?;
             }
             // The buyer had not seen the latest quantity.
             if item.quantity.1 > base && item.quantity.2 != device {
