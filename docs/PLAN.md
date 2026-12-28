@@ -4,17 +4,18 @@ Status: **draft for approval, no code written.**
 
 | Where | Name |
 |---|---|
-| App, website and Home Assistant | **À table** |
-| Repository and HA integration ID | `atable` |
+| Android app and Home Assistant (HA) | **À table** |
+| HA integration ID | `atable` |
+| Repositories | `atable` (server and Android app), `atable-ha` (HA integration) |
 | Grocery list in HA | **Épicerie**, because it is easier to say in voice phrases |
 | Possible tagline | "On mange quoi?" |
 
 ## 1. Goal
 
 A shared grocery list that works without signal, plus a weekly menu that feeds it, for one household.
-It runs on a Home Assistant (HA) Green, with an Android app and a website. HA provides login, voice, dashboards and automations.
+It has three parts: an Android app for everyday use, a server running on a Home Assistant Green, and an HA integration for voice, dashboards and automations. HA also provides login.
 
-**Not in v1:** pantry inventory, iPhone app, offline website, multiple households, store maps, Play Store, recipe import, automated Lufa ordering.
+**Not in v1:** pantry inventory, iPhone app, website, multiple households, store maps, Play Store, recipe import, automated Lufa ordering.
 
 ## 2. How it behaves
 
@@ -51,12 +52,11 @@ It runs on a Home Assistant (HA) Green, with an Android app and a website. HA pr
 ## 3. Architecture
 
 ```
- Android app (Expo)              Website (React + Vite)
- own SQLite + change queue       needs a connection
-          \                         /
-           \  home address or      /
-            \ Tailscale address   /
-             v                   v
+        Android app (Expo)
+        own SQLite + change queue
+                     |
+                     | home address or Tailscale address
+                     v
         Rust server + SQLite  (HA app on the Green)
                      ^
                      | live updates
@@ -75,9 +75,7 @@ The server is the only owner of the data. HA shows it and sends changes back.
 | Android | Expo / React Native | As requested |
 | Android database | `expo-sqlite` with Drizzle | Typed queries over a real local database |
 | Android queue | An `outbox` table in that database | A change and its queue entry are saved together |
-| Website | React + Vite | Separate desktop layout |
-| Shared code | TypeScript package | API client, unit logic, translations |
-| API types | OpenAPI file generated from Rust, then a TypeScript client | Server and clients cannot drift apart. À la carte also has an OpenAPI client package. |
+| API types | OpenAPI file generated from Rust, then a TypeScript client | Server and app cannot drift apart. À la carte also has an OpenAPI client package. |
 | HA | Thin Python integration + TypeScript card | HA loads integrations as Python |
 
 ### Sync
@@ -106,7 +104,7 @@ The first change to *reach the server* stays, and the person whose change confli
 - Several offline edits by one phone to the same field form a chain, so they never conflict with each other. If the chain conflicts with someone else's change, there is one notice, showing the phone's final value.
 - When two added items are combined, later queued edits to either one apply to the combined line.
 - The server stores a small conflict record for each open choice. The Android app shows the notice.
-- The website and HA normally edit live data, so conflicts there should be rare. The website can show the same choice. HA cannot, so the first value simply stays.
+- HA normally edits live data, so conflicts there should be rare. It cannot show the choice, so the first value simply stays.
 
 **When it syncs:** on every change, when the app opens, when the network returns, and occasionally in the background. Android controls background timing (15 minutes at best), so opening the app is the reliable trigger. "Last synced" is always visible.
 
@@ -120,50 +118,81 @@ Checking the Wi-Fi name requires Android's location permission. It is worth it: 
 ### Login
 - "Log in with Home Assistant". The server runs the login, links the HA user and issues its own token per device.
 - Phones stay logged in, so the list works while HA is down.
-- One local admin account exists for emergencies. Devices can be signed out remotely.
+- There is no separate admin account. While HA is down, new logins wait until it is back.
+- HA admins can sign out a lost phone from the Android app.
+
+### No website in v1
+Every maintenance task has another home:
+
+| Task | Where |
+|---|---|
+| Server settings, such as the HA address | The app's Configuration tab in HA |
+| Stores, schedules, category order | Android app |
+| Merging products, aliases | Android app |
+| Installing the app on a new phone | APK download from GitHub releases |
+| Seeing the week on a large screen | Week card in HA |
+
+The server's API would allow a website later. Decide after the v1 trial, and only if someone missed it.
 
 ### Home Assistant
 - **To-do entity "Épicerie":** the whole list, two-way. Quantity and needs appear in the description.
 - **Calendar entity:** the menu.
 - **Next meal sensor.**
 - **Week card:** drag meals between days. Bundled with the integration.
+- **À table dashboard:** a sidebar entry with the week card, next meal and grocery list.
 - **Sunday reminder:** an HA automation sends what is not yet in the Lufa basket through the HA app.
 - HA's built-in shopping list is deleted, after copying its items.
+
+Two pieces are installed in HA:
+
+| Piece | Contains | Installed from |
+|---|---|---|
+| HA app | Server and database | HA's app store, after adding the `atable` repository |
+| HA integration | List, calendar, next meal, week card, voice | HACS, from `atable-ha` |
+
+The HA app announces itself so HA can offer to connect the integration.
 
 ### Backups
 The database is part of HA backups. The app must produce a consistent copy before each backup, and restoring is part of the v1 test.
 
-## 4. Repository
+## 4. Repositories
 
-One public GitHub repository, `davidcharbonnier/atable`, MIT licence, no household data or addresses.
-The layout and tools follow [À la carte](https://github.com/davidcharbonnier/alacarte), an existing project by the same author.
+Two public GitHub repositories under `davidcharbonnier`, MIT licence, no household data or addresses.
+Tools and layout follow [À la carte](https://github.com/davidcharbonnier/alacarte), an existing project by the same author.
+
+**`atable`**, with separate releases for the server and the Android app:
 
 ```
-apps/api/                  Rust server
-apps/mobile/               Expo app (Android)
-apps/web/                  React website
-packages/api-client/       API types and client
-packages/ui/               shared web components
-packages/tsconfig/         shared TypeScript settings
-custom_components/atable/  HA integration (HACS requires this location)
-ha/card/                   week card
-ha/app/                    HA app packaging for the server
+apps/api/        Rust server
+apps/mobile/     Expo app (Android)
+ha-app/          HA app packaging for the server
+repository.yaml  lets HA find the app packaging
+docs/          this plan and other documentation
 ```
 
-More shared packages (sync logic, units, translations) are added when needed.
+**`atable-ha`**, with its own releases, created in step 4:
+
+```
+custom_components/atable/   integration (HACS requires this location)
+card/                       week card source
+```
+
+The integration has its own repository because HACS reads a repository's latest release. In a shared one, an Android release would look like an integration update.
 
 **Same as À la carte**
-- pnpm and turbo, Conventional Commits checked by commitlint and lefthook, default branch `master`.
+- pnpm, Conventional Commits checked by commitlint and lefthook, default branch `master`.
 - GitHub Actions publishes the server image to GHCR and attaches the signed APK to releases. Pull requests get test builds.
-- release-please prepares releases.
+- release-please prepares a separate release for the server and the Android app.
 
 **Different from À la carte**
-- **One version for everything**, not one per app. HACS, which installs the integration, reads the repository's latest release, so a separate mobile release would look like an integration update. It also keeps server, app and integration versions matched.
 - SQLite instead of Postgres, and the HA Green instead of Google Cloud Run. The image must support `aarch64`.
-- No separate admin website.
+- No web or admin apps, so no shared web components. turbo is added only if it proves useful.
 - Offline sync and the HA integration are new work, judging by À la carte's README.
 
 **Rules**
+- **Compatibility:** the server, Android app and integration are updated at different times. The server must accept offline changes from older app versions, and clearly tell an app or integration when it is too old.
+- The Android app says when an update is available.
+- The version in the HA app packaging must match a published server image.
 - Code from À la carte may be copied here and published under MIT. Its owner confirmed this, and that the "All Rights Reserved" line in its README is wrong.
 - The Android signing key must be backed up. Without it, installed apps cannot be updated.
 - KitchenOwl is a source of ideas, not code, unless its licence is followed.
@@ -172,14 +201,14 @@ More shared packages (sync logic, units, translations) are added when needed.
 
 Steps 1 to 4 are v1. The KitchenOwl trial runs alongside step 1.
 
-Step 1 starts by reading À la carte's code, before any project setup: server structure, login, API client, shared web components, build and release files. The result is a short list of what to reuse, what to change and what to leave.
+Step 1 starts by reading À la carte's code, before any project setup: server structure, login, API client, Android app, build and release files. The result is a short list of what to reuse, what to change and what to leave.
 
 | Step | Build | Finished when |
 |---|---|---|
 | **1. Risky parts** | Server on the Green, HA login, two-address switching, minimal synced list, conflict notice | Two phones edit offline, reconnect and agree, and every grocery-list case in the conflict table passes its test. A quick test tells us which French voice phrase works. |
-| **2. Grocery list** | Items, quantities, stores, schedules, categories, both interfaces | The household can stop using its current list |
+| **2. Grocery list** | Items, quantities, stores, schedules, categories, product cleanup | The household can stop using its current list |
 | **3. Menu** | Meals, ingredients, needs, week view, "to use" tray | A planned week produces a correct list |
-| **4. Home Assistant** | To-do, calendar, next meal, voice, week card, Sunday reminder | A meal moved on the kitchen dashboard moves in the app |
+| **4. Home Assistant** | To-do, calendar, next meal, voice, week card, dashboard, Sunday reminder | A meal moved on the kitchen dashboard moves in the app |
 | **5. Recipes** | Import one shared URL, review ingredients, ongoing-recipe screen | A Ricardo recipe goes from Share to the menu |
 | **6. Lufa** | Search link per item in the order view; basket automation only as an experiment | The Sunday order is faster than today |
 
@@ -207,6 +236,7 @@ The meal case is tested when meals arrive in step 3.
 | Too many conflict notices become annoying | Ask only in the cases listed. Count notices during the v1 trial and adjust. |
 | Phones without Tailscale miss changes while out | Accepted at first. "Last synced" is always visible. |
 | Tailscale needs a tag on the HA device, which can change existing access | Review access rules before adding it |
+| An older app or integration stops working after a server update | Follow the compatibility rule in section 4 and test it with changes queued by an older app. |
 | HA updates break the integration | Keep it thin. The app works without it. |
 | French voice phrase does not reach our list | Tested in step 1. Fallback: a custom phrase. |
 | Ricardo's terms or page format | One recipe at a time, private copy, source link. Check the terms and a French page before step 5. |
@@ -216,5 +246,6 @@ The meal case is tested when meals arrive in step 3.
 
 - **Android app ID:** proposed `io.github.davidcharbonnier.atable`. Must be final before the app goes on everyone's phones in step 2, because changing it means reinstalling.
 - **Visual design:** pass planned after v1.
+- **Website:** decide after the v1 trial.
 - **KitchenOwl notes:** may change the step 2 screens.
 - **Lufa's answer** about personal access.
