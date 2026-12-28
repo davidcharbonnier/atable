@@ -142,6 +142,11 @@ impl Phone {
         self.sent = 0;
         if response.full {
             self.items.clear();
+            self.outbox
+                .retain(|op| !matches!(op.action, Action::Dismiss { .. }));
+            for op in &mut self.outbox {
+                op.base_rev = 0;
+            }
         }
         for alias in response.aliases {
             self.items.remove(&alias.alias);
@@ -565,6 +570,54 @@ async fn a_restored_backup_replaces_what_phones_hold() {
     db.close().await;
     restored.close().await;
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_change_queued_during_the_resync_after_a_restore_overwrites_nothing() {
+    let dir = std::env::temp_dir().join(format!("atable-resync-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = |name| SqliteConnectOptions::new().filename(dir.join(name));
+    let db = api::open(file("live.db")).await.unwrap();
+    let (mut a, mut b) = (Phone::new("a"), Phone::new("b"));
+    a.add("milk", "Milk", Some(1.0));
+    a.sync(&db).await;
+    sqlx::query("VACUUM INTO ?")
+        .bind(dir.join("backup.db").to_str().unwrap())
+        .execute(&db)
+        .await
+        .unwrap();
+    for amount in [2.0, 3.0, 4.0] {
+        a.quantity("milk", amount);
+        a.sync(&db).await;
+    }
+
+    let restored = api::open(file("backup.db")).await.unwrap();
+    b.sync(&restored).await;
+    b.quantity("milk", 50.0);
+    b.sync(&restored).await;
+    a.quantity("milk", 99.0);
+    a.sync_some(&restored, 0).await; // made while the full list was on its way
+    a.sync(&restored).await;
+    assert_eq!(
+        (a.amount("milk"), a.kinds()),
+        (Some(50.0), vec!["quantity"])
+    );
+    db.close().await;
+    restored.close().await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn whoever_added_an_item_is_told_it_was_bought_without_them() {
+    both_orders(
+        |a, b| {
+            a.add("a-eggs", "Eggs", None);
+            b.add("b-eggs", "Eggs", None);
+            b.check("b-eggs");
+        },
+        |a, _, _| assert_eq!(a.kinds(), ["checked"]),
+    )
+    .await;
 }
 
 #[tokio::test]
