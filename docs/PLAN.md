@@ -1,6 +1,6 @@
 # À table: plan
 
-Status: **draft for approval, no code written.**
+Status: **step 1 in progress.** What À la carte contributes is in [REUSE.md](REUSE.md).
 
 | Where | Name |
 |---|---|
@@ -84,6 +84,8 @@ The server is the only owner of the data. HA shows it and sends changes back.
 3. Each change says which revision it was based on. The server uses that to detect conflicts, applies the rules below, and tells connected clients that something changed.
 4. Clients fetch everything after their last known revision.
 
+**Adding an item that is already on the list** never creates a second line. A new quantity replaces the old one. Adding a bought item puts it back on the list.
+
 **Conflict rules**
 
 The first change to *reach the server* stays, and the person whose change conflicts gets a choice:
@@ -100,10 +102,12 @@ The first change to *reach the server* stays, and the person whose change confli
 | Quantity changed on an item someone else already checked off | Keep it as bought, tell the buyer the new quantity |
 
 - A conflict never blocks the list. If ignored, the first value stays, and the notice disappears once the item is bought.
+- One exception: if someone deletes an item that another person bought without them seeing it, the item stays and the person who deleted it is told, whichever synced first.
 - Phone clocks are never used to decide anything.
 - Several offline edits by one phone to the same field form a chain, so they never conflict with each other. If the chain conflicts with someone else's change, there is one notice, showing the phone's final value.
 - When two added items are combined, later queued edits to either one apply to the combined line.
 - The server stores a small conflict record for each open choice. The Android app shows the notice.
+- A notice belongs to a person, on any of their phones. Until HA login exists, it is tied to the phone.
 - HA normally edits live data, so conflicts there should be rare. It cannot show the choice, so the first value simply stays.
 
 **When it syncs:** on every change, when the app opens, when the network returns, and occasionally in the background. Android controls background timing (15 minutes at best), so opening the app is the reliable trigger. "Last synced" is always visible.
