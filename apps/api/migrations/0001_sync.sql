@@ -38,13 +38,29 @@ CREATE TABLE aliases (
 -- Makes resending harmless.
 CREATE TABLE applied_ops (id TEXT PRIMARY KEY);
 
--- Open choices. TODO(login): key them by person (HA user), not device.
--- One per item, device and kind, so a chain of offline edits gives one notice.
+-- Home Assistant users who have logged in.
+CREATE TABLE users (
+    id       TEXT PRIMARY KEY, -- the HA user ID
+    name     TEXT NOT NULL,
+    is_admin INTEGER NOT NULL
+);
+
+-- One per logged-in phone. Signing out keeps the row: past changes still belong to someone.
+CREATE TABLE devices (
+    id         TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users (id),
+    name       TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    revoked    INTEGER NOT NULL DEFAULT 0
+);
+
+-- Open choices, seen on all of a person's phones. One per item, person and kind, so a chain of
+-- offline edits gives one notice.
 CREATE TABLE conflicts (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
     item_id TEXT NOT NULL,
-    device  TEXT NOT NULL,
+    user_id TEXT NOT NULL,
     kind    TEXT NOT NULL, -- name | quantity | checked | delete | bought_quantity
-    theirs  TEXT NOT NULL, -- JSON: the value this device wanted, or for bought_quantity the new one
-    UNIQUE (item_id, device, kind)
+    theirs  TEXT NOT NULL, -- JSON: the value this person wanted, or for bought_quantity the new one
+    UNIQUE (item_id, user_id, kind)
 );

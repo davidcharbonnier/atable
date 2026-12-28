@@ -11,6 +11,23 @@ async fn server() -> SqlitePool {
         .unwrap()
 }
 
+/// What logging in records. Does nothing for a phone already known.
+async fn register(db: &SqlitePool, device: &str, user: &str) {
+    sqlx::query("INSERT OR IGNORE INTO users (id, name, is_admin) VALUES (?1, ?1, 0)")
+        .bind(user)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT OR IGNORE INTO devices (id, user_id, name, token_hash) VALUES (?1, ?2, ?1, ?1)",
+    )
+    .bind(device)
+    .bind(user)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 /// What the app will do: show its own changes at once, queue them, merge what the server returns.
 struct Phone {
     name: &'static str,
@@ -107,12 +124,12 @@ impl Phone {
     }
 
     async fn send(&self, db: &SqlitePool, count: usize) -> Response {
+        register(db, self.name, self.name).await;
         let request = Request {
-            device_id: self.name.into(),
             since: self.since,
             ops: self.outbox[..count].to_vec(),
         };
-        sync(db, request).await.unwrap()
+        sync(db, self.name, request).await.unwrap()
     }
 
     /// Sends the oldest `count` changes; the rest stay queued, as if made during the request.
@@ -229,6 +246,7 @@ async fn different_values_keep_the_first_and_ask_the_second() {
             assert_eq!(first.amount("milk"), Some(kept));
             assert!(first.notices.is_empty());
             assert_eq!(second.kinds(), ["quantity"]);
+            assert_eq!(second.notices[0].by.as_deref(), Some(first.name));
         },
     )
     .await;
@@ -395,6 +413,24 @@ async fn ignored_notices_keep_the_first_value_until_the_item_is_bought() {
     assert_eq!((b.amount("milk"), b.notices.len()), (Some(4.0), 1));
     a.check("milk");
     a.sync(&db).await;
+    b.sync(&db).await;
+    assert!(b.notices.is_empty());
+}
+
+#[tokio::test]
+async fn a_notice_shows_on_all_of_a_persons_phones() {
+    let (db, mut a, mut b) = household().await;
+    register(&db, "tablet", "b").await;
+    let mut tablet = Phone::new("tablet");
+    a.quantity("milk", 4.0);
+    b.quantity("milk", 2.0);
+    settle(&db, &mut a, &mut b).await;
+    tablet.sync(&db).await;
+    assert_eq!(tablet.kinds(), ["quantity"]);
+    tablet.act(Action::Dismiss {
+        conflict_id: tablet.notices[0].id,
+    });
+    tablet.sync(&db).await;
     b.sync(&db).await;
     assert!(b.notices.is_empty());
 }
