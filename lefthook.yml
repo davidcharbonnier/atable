@@ -1,0 +1,10 @@
+pre-commit:
+  jobs:
+    - name: cargo-fmt
+      glob: "*.rs"
+      run: cargo fmt --check
+
+commit-msg:
+  jobs:
+    - name: commitlint
+      run: pnpm commitlint --edit {1}
