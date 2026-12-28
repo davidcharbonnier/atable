@@ -1,0 +1,23 @@
+name: À table
+description: Shared grocery list and weekly menu that work without signal
+slug: atable
+version: "0.1.0" # must match a published image: tag api-v<version>
+url: https://github.com/davidcharbonnier/atable
+image: ghcr.io/davidcharbonnier/atable-api
+arch:
+  - aarch64
+  - amd64
+startup: application
+ports:
+  8080/tcp: 8080
+ports_description:
+  8080/tcp: The address the Android app connects to
+watchdog: http://[HOST]:[PORT:8080]/health
+# The app stops during a backup, so the database copy is consistent.
+backup: cold
+options:
+  ha_url: http://homeassistant.local:8123
+  ha_internal_url: http://homeassistant:8123
+schema:
+  ha_url: url
+  ha_internal_url: url?
