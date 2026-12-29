@@ -1,7 +1,8 @@
 name: À table
 description: Shared grocery list and weekly menu that work without signal
 slug: atable
-version: "0.1.0" # must match a published image: tag api-v<version>
+# Set by release-please; the api-v<version> tag publishes the matching image.
+version: "0.1.0" # x-release-please-version
 url: https://github.com/davidcharbonnier/atable
 image: ghcr.io/davidcharbonnier/atable-api
 arch:
