@@ -40,6 +40,8 @@ struct Phone {
     sent: usize,
     notices: Vec<Conflict>,
     aliases: BTreeMap<String, String>,
+    /// Names of the lines deleted here, which the screen no longer shows.
+    deleted: BTreeMap<String, String>,
 }
 
 impl Phone {
@@ -54,6 +56,7 @@ impl Phone {
             sent: 0,
             notices: Vec::new(),
             aliases: BTreeMap::new(),
+            deleted: BTreeMap::new(),
         }
     }
 
@@ -94,7 +97,11 @@ impl Phone {
                     }
                 )
             );
-            let name = |id| self.items.get(self.line(id)).map(|item| item.name.as_str());
+            let name = |id| {
+                let line = self.line(id);
+                let shown = self.items.get(line).map(|item| &item.name);
+                shown.or_else(|| self.deleted.get(line)).map(String::as_str)
+            };
             let same_name = matches!(new, Action::Add { name: added, .. }
                 if name(b) == Some(added.as_str()));
             same_name
@@ -132,7 +139,9 @@ impl Phone {
             }
             Action::Delete { item_id } => {
                 let id = self.line(item_id).to_string();
-                self.items.remove(&id);
+                if let Some(item) = self.items.remove(&id) {
+                    self.deleted.insert(id, item.name);
+                }
             }
             Action::Dismiss { conflict_id } => self.notices.retain(|n| n.id != *conflict_id),
         }
@@ -802,6 +811,31 @@ async fn adding_again_does_not_overwrite_a_quantity_never_shown() {
     b.sync(&db).await;
     assert_eq!(b.amount("milk"), Some(4.0));
     assert_eq!(b.kinds(), ["quantity"]);
+}
+
+#[tokio::test]
+async fn adding_again_after_a_delete_respects_what_was_never_shown() {
+    for bought in [false, true] {
+        let (db, mut a, mut b) = household().await;
+        if bought {
+            a.check("milk");
+        } else {
+            a.quantity("milk", 4.0);
+        }
+        a.sync(&db).await;
+        b.delete("milk");
+        b.sync_some(&db, 0).await;
+        b.add("milk2", "Milk", Some(3.0));
+        b.sync(&db).await;
+        a.sync(&db).await;
+        if bought {
+            assert!(b.items["milk"].checked);
+            assert!(b.kinds().contains(&"checked"));
+        } else {
+            assert_eq!(b.amount("milk"), Some(4.0));
+            assert!(b.kinds().contains(&"quantity"));
+        }
+    }
 }
 
 #[tokio::test]
