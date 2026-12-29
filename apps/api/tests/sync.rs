@@ -94,8 +94,12 @@ impl Phone {
                     }
                 )
             );
-            self.line(a) == self.line(b)
-                && (delete || bought || queued.is_none() || field == queued)
+            let name = |id| self.items.get(self.line(id)).map(|item| item.name.as_str());
+            let same_name = matches!(new, Action::Add { name: added, .. }
+                if name(b) == Some(added.as_str()));
+            same_name
+                || self.line(a) == self.line(b)
+                    && (delete || bought || queued.is_none() || field == queued)
         });
         hidden.map(|op| op.base_rev).fold(self.since, i64::min)
     }
@@ -768,6 +772,36 @@ async fn everyone_who_deleted_an_edited_item_is_asked() {
         assert_eq!(b.kinds(), ["delete"]);
         assert_eq!(c.items.len(), 1);
     }
+}
+
+#[tokio::test]
+async fn removing_the_older_of_two_duplicate_lines_keeps_the_item() {
+    for bought in [false, true] {
+        let (db, _, mut b) = household().await;
+        if bought {
+            b.check("milk");
+            b.sync(&db).await;
+        }
+        b.add("milk2", "Milk", Some(2.0));
+        b.delete("milk");
+        b.sync(&db).await;
+        assert_eq!(b.items.len(), 1);
+        assert_eq!(b.amount("milk"), Some(2.0));
+        assert_eq!(b.kinds(), ["delete"]);
+    }
+}
+
+#[tokio::test]
+async fn adding_again_does_not_overwrite_a_quantity_never_shown() {
+    let (db, mut a, mut b) = household().await;
+    a.quantity("milk", 4.0);
+    a.sync(&db).await;
+    b.quantity("milk", 2.0);
+    b.sync_some(&db, 0).await;
+    b.add("milk2", "Milk", Some(3.0));
+    b.sync(&db).await;
+    assert_eq!(b.amount("milk"), Some(4.0));
+    assert_eq!(b.kinds(), ["quantity"]);
 }
 
 #[tokio::test]
