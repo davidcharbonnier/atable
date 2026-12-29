@@ -9,9 +9,9 @@ Read at [`b12f79a`](https://github.com/davidcharbonnier/alacarte/commit/b12f79a)
 | Cargo workspace; `lib.rs` with `router(state)`, thin `main.rs`, graceful shutdown on SIGTERM | Done in `apps/api` |
 | `ApiError` and the `{"error": "..."}` body | With the first route that needs a custom error |
 | Bearer guard that loads the user on each request | Done, in `auth.rs` |
-| `openapi` binary writing `openapi.json`, `openapi-typescript` + `openapi-fetch` client, CI check that both are current | With the Android app |
-| Request timeout middleware, the probe in `connectivity.ts` (`/health`, 3 s) | With the Android app: it picks home or external address |
-| Release signing Expo plugin, `versionCode` formula, `APP_VARIANT=debug` | With the Android app |
+| `openapi` binary writing `openapi.json`, `openapi-typescript` + `openapi-fetch` client, CI check that both are current | Done |
+| Request timeout middleware, the probe in `connectivity.ts` (`/health`, 3 s) | Timeout done. No probe: the phone picks home or external from the Wi-Fi name |
+| Release signing Expo plugin, `versionCode` formula, `APP_VARIANT=debug` | `APP_VARIANT=debug` done. Signing and formula with the first release |
 | Distroless Dockerfile, without `cargo-chef` | Done, built for `amd64` and `aarch64` |
 | release-please config, APK attached to the release, PR snapshot builds | First release |
 | commitlint, lefthook, conventional scopes | Done, with our own scopes |
