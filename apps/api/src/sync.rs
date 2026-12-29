@@ -48,7 +48,7 @@ pub struct Op {
     /// hides what was received since, so a newer change to the same field keeps the queued one's
     /// `base_rev`; checking it off keeps a queued quantity's, and a delete the lowest among all
     /// queued changes to the item. An add counts as every field and also covers changes queued for
-    /// a line of the same name. Aliased IDs are the same item.
+    /// a line of the same name, including one a queued change deletes. Aliased IDs are the same item.
     pub base_rev: i64,
     #[serde(flatten)]
     pub action: Action,
