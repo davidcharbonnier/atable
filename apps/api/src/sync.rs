@@ -47,7 +47,8 @@ pub struct Op {
     /// The last revision the device had received when the user made the change. A queued change
     /// hides what was received since, so a newer change to the same field keeps the queued one's
     /// `base_rev`; checking it off keeps a queued quantity's, and a delete the lowest among all
-    /// queued changes to the item. An add counts as every field, and aliased IDs are the same item.
+    /// queued changes to the item. An add counts as every field and also covers changes queued for
+    /// a line of the same name. Aliased IDs are the same item.
     pub base_rev: i64,
     #[serde(flatten)]
     pub action: Action,
@@ -680,9 +681,10 @@ async fn delete(
         return Ok(());
     }
     let unseen: bool = sqlx::query_scalar(
-        // Or the line this ID was merged into, unknown to the device: it meant only its own add.
+        // Or a merge the device does not know of, on either side: it showed two lines and meant
+        // to remove one.
         "SELECT EXISTS (SELECT 1 FROM touches WHERE item_id = ?1 AND device <> ?2 AND rev > ?3)
-             OR EXISTS (SELECT 1 FROM aliases WHERE alias = ?4 AND rev > ?3)",
+             OR EXISTS (SELECT 1 FROM aliases WHERE (alias = ?4 OR item_id = ?1) AND rev > ?3)",
     )
     .bind(&item.id)
     .bind(device)
