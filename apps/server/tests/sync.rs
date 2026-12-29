@@ -2,11 +2,11 @@
 
 use std::{collections::BTreeMap, str::FromStr};
 
-use api::sync::{Action, Change, Conflict, Item, Op, Quantity, Request, Response, sync};
+use server::sync::{Action, Change, Conflict, Item, Op, Quantity, Request, Response, sync};
 use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 
 async fn server() -> SqlitePool {
-    api::open(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+    server::open(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
         .await
         .unwrap()
 }
@@ -589,7 +589,7 @@ async fn a_restored_backup_replaces_what_phones_hold() {
     let dir = std::env::temp_dir().join(format!("atable-restore-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = |name| SqliteConnectOptions::new().filename(dir.join(name));
-    let db = api::open(file("live.db")).await.unwrap();
+    let db = server::open(file("live.db")).await.unwrap();
     let (mut a, mut b) = (Phone::new("a"), Phone::new("b"));
     a.add("milk", "Milk", Some(1.0));
     a.sync(&db).await;
@@ -603,7 +603,7 @@ async fn a_restored_backup_replaces_what_phones_hold() {
     a.sync(&db).await;
     b.sync(&db).await;
 
-    let restored = api::open(file("backup.db")).await.unwrap();
+    let restored = server::open(file("backup.db")).await.unwrap();
     // The restored server moves past the revision the phones saw before they reconnect.
     let mut c = Phone::new("c");
     for id in ["bread", "jam", "tea"] {
@@ -625,7 +625,7 @@ async fn a_change_queued_during_the_resync_after_a_restore_overwrites_nothing() 
     let dir = std::env::temp_dir().join(format!("atable-resync-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = |name| SqliteConnectOptions::new().filename(dir.join(name));
-    let db = api::open(file("live.db")).await.unwrap();
+    let db = server::open(file("live.db")).await.unwrap();
     let (mut a, mut b) = (Phone::new("a"), Phone::new("b"));
     a.add("milk", "Milk", Some(1.0));
     a.sync(&db).await;
@@ -639,7 +639,7 @@ async fn a_change_queued_during_the_resync_after_a_restore_overwrites_nothing() 
         a.sync(&db).await;
     }
 
-    let restored = api::open(file("backup.db")).await.unwrap();
+    let restored = server::open(file("backup.db")).await.unwrap();
     b.sync(&restored).await;
     b.quantity("milk", 50.0);
     b.sync(&restored).await;

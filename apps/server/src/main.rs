@@ -1,6 +1,6 @@
 use std::env;
 
-use api::{AppState, auth::HomeAssistant};
+use server::{AppState, auth::HomeAssistant};
 use sqlx::sqlite::SqliteConnectOptions;
 use tokio::{net::TcpListener, signal};
 use tracing_subscriber::EnvFilter;
@@ -12,7 +12,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .init();
 
     let path = env::var("DATABASE_PATH").unwrap_or_else(|_| "atable.db".into());
-    let pool = api::open(SqliteConnectOptions::new().filename(path)).await?;
+    let pool = server::open(SqliteConnectOptions::new().filename(path)).await?;
 
     // The HA address as phones reach it, and optionally as the server does.
     let options = options()?;
@@ -40,7 +40,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "listening");
     let state = AppState::new(pool.clone(), ha);
-    axum::serve(listener, api::router(state.clone()))
+    axum::serve(listener, server::router(state.clone()))
         .with_graceful_shutdown(async move {
             shutdown().await;
             state.close_events();

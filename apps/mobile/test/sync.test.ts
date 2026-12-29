@@ -18,7 +18,7 @@ import {
   view,
 } from '../src/lib/store.ts';
 
-const SERVER = new URL('../../../target/debug/api', import.meta.url).pathname;
+const SERVER = new URL('../../../target/debug/server', import.meta.url).pathname;
 const dir = mkdtempSync(join(tmpdir(), 'atable-'));
 const servers: ChildProcess[] = [];
 

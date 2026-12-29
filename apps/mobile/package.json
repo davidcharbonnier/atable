@@ -9,7 +9,7 @@
     "start": "expo start",
     "typecheck": "tsc",
     "test": "node --test test/*.test.ts",
-    "api-types": "cargo run -q --bin openapi > ../api/openapi.json && openapi-typescript ../api/openapi.json -o src/lib/api-types.ts"
+    "api-types": "cargo run -q --bin openapi > ../server/openapi.json && openapi-typescript ../server/openapi.json -o src/lib/api-types.ts"
   },
   "dependencies": {
     "@react-native-community/netinfo": "12.0.1",

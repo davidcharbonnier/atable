@@ -2,7 +2,6 @@
 
 use std::{collections::HashMap, str::FromStr};
 
-use api::{AppState, auth::HomeAssistant};
 use axum::{
     Form, Json, Router,
     body::{Body, to_bytes},
@@ -13,6 +12,7 @@ use axum::{
 };
 use reqwest::Url;
 use serde_json::{Value, json};
+use server::{AppState, auth::HomeAssistant};
 use sha2::{Digest, Sha256};
 use sqlx::sqlite::SqliteConnectOptions;
 use tokio::net::TcpListener;
@@ -61,14 +61,14 @@ async fn fake_ha() -> Url {
 }
 
 async fn app(ha: Option<Url>) -> Router {
-    let db = api::open(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+    let db = server::open(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
         .await
         .unwrap();
     let ha = ha.map(|url| HomeAssistant {
         url: "https://ha.example/".parse().unwrap(),
         internal_url: url,
     });
-    api::router(AppState::new(db, ha))
+    server::router(AppState::new(db, ha))
 }
 
 struct Reply {

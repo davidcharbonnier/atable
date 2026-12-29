@@ -1,0 +1,5 @@
+*
+!Cargo.toml
+!Cargo.lock
+!apps/server
+apps/server/ha

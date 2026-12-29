@@ -6,7 +6,7 @@ Read at [`b12f79a`](https://github.com/davidcharbonnier/alacarte/commit/b12f79a)
 
 | From À la carte | Here |
 |---|---|
-| Cargo workspace; `lib.rs` with `router(state)`, thin `main.rs`, graceful shutdown on SIGTERM | Done in `apps/api` |
+| Cargo workspace; `lib.rs` with `router(state)`, thin `main.rs`, graceful shutdown on SIGTERM | Done in `apps/server` |
 | `ApiError` and the `{"error": "..."}` body | With the first route that needs a custom error |
 | Bearer guard that loads the user on each request | Done, in `auth.rs` |
 | `openapi` binary writing `openapi.json`, `openapi-typescript` + `openapi-fetch` client, CI check that both are current | Done |

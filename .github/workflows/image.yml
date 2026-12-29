@@ -1,12 +1,12 @@
-# Builds the server image on each change. A tag api-v<version> also publishes it to GHCR.
+# Builds the server image on each change. A tag server-v<version> also publishes it to GHCR.
 name: Image
 
 on:
   push:
     branches: ["**"]
-    tags: ["api-v*"]
+    tags: ["server-v*"]
     paths:
-      - apps/api/**
+      - apps/server/**
       - Cargo.*
       - .github/workflows/image.yml
 
@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 env:
-  IMAGE: ghcr.io/${{ github.repository }}-api
+  IMAGE: ghcr.io/${{ github.repository }}-server
 
 jobs:
   build:
@@ -34,10 +34,10 @@ jobs:
         id: version
         run: |
           version=dev
-          if [[ $GITHUB_REF == refs/tags/api-v* ]]; then
-            version=${GITHUB_REF#refs/tags/api-v}
-            grep -q "^version: \"$version\"" apps/api/ha/config.yaml ||
-              { echo "::error::apps/api/ha/config.yaml is not at version $version"; exit 1; }
+          if [[ $GITHUB_REF == refs/tags/server-v* ]]; then
+            version=${GITHUB_REF#refs/tags/server-v}
+            grep -q "^version: \"$version\"" apps/server/ha/config.yaml ||
+              { echo "::error::apps/server/ha/config.yaml is not at version $version"; exit 1; }
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3
@@ -50,7 +50,7 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/api/Dockerfile
+          file: apps/server/Dockerfile
           push: ${{ github.ref_type == 'tag' }}
           load: ${{ github.ref_type != 'tag' }}
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.value }}-${{ matrix.docker }}
@@ -63,10 +63,10 @@ jobs:
       - name: Start it and call /health
         if: github.ref_type != 'tag'
         run: |
-          docker run -d --name api -p 8080:8080 --tmpfs /data \
+          docker run -d --name server -p 8080:8080 --tmpfs /data \
             "$IMAGE:${{ steps.version.outputs.value }}-${{ matrix.docker }}"
           curl --fail --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8080/health ||
-            { docker logs api; exit 1; }
+            { docker logs server; exit 1; }
 
   publish:
     needs: build
@@ -82,6 +82,6 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: One image for both architectures
         run: |
-          version=${GITHUB_REF#refs/tags/api-v}
+          version=${GITHUB_REF#refs/tags/server-v}
           docker buildx imagetools create -t "$IMAGE:$version" -t "$IMAGE:latest" \
             "$IMAGE:$version-amd64" "$IMAGE:$version-arm64"

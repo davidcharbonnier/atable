@@ -1,5 +1,5 @@
-# release-please keeps one release PR per app (api, mobile). Merging it creates the tag and the
-# GitHub Release. An api-v* tag then publishes the server image (image.yml).
+# release-please keeps one release PR per app (server, mobile). Merging it creates the tag and the
+# GitHub Release. A server-v* tag then publishes the server image (image.yml).
 name: Release
 
 on:

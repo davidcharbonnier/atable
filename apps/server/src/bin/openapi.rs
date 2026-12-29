@@ -5,7 +5,7 @@ use utoipa::OpenApi;
 fn main() {
     println!(
         "{}",
-        api::ApiDoc::openapi()
+        server::ApiDoc::openapi()
             .to_pretty_json()
             .expect("plain data serializes")
     );
