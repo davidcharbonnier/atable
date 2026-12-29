@@ -1,0 +1,42 @@
+# A test build of the Android app for each pull request. It installs beside the release app.
+name: Android
+
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - apps/mobile/**
+      - pnpm-lock.yaml
+      - .github/workflows/android.yml
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      APP_VARIANT: debug
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec expo prebuild --platform android --no-install
+        working-directory: apps/mobile
+      - uses: gradle/actions/setup-gradle@v4
+      # A release build, so it runs without a development server. Signed with the template's
+      # debug key until there is a release keystore.
+      - run: ./gradlew assembleRelease --build-cache
+        working-directory: apps/mobile/android
+      - uses: actions/upload-artifact@v4
+        with:
+          name: atable-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/release/app-release.apk

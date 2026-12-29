@@ -19,3 +19,21 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  mobile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions-rust-lang/setup-rust-toolchain@v2
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The generated API description and types are current
+        run: pnpm --filter @atable/mobile api-types && git diff --exit-code
+      - run: pnpm --filter @atable/mobile typecheck
+      # The tests drive the app's sync code against this server.
+      - run: cargo build --locked
+      - run: pnpm --filter @atable/mobile test
