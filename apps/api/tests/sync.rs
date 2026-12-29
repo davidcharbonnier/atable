@@ -40,8 +40,6 @@ struct Phone {
     sent: usize,
     notices: Vec<Conflict>,
     aliases: BTreeMap<String, String>,
-    /// Names of the lines deleted here, which the screen no longer shows.
-    deleted: BTreeMap<String, String>,
 }
 
 impl Phone {
@@ -56,7 +54,6 @@ impl Phone {
             sent: 0,
             notices: Vec::new(),
             aliases: BTreeMap::new(),
-            deleted: BTreeMap::new(),
         }
     }
 
@@ -97,14 +94,7 @@ impl Phone {
                     }
                 )
             );
-            let name = |id| {
-                let line = self.line(id);
-                let shown = self.items.get(line).map(|item| &item.name);
-                shown.or_else(|| self.deleted.get(line)).map(String::as_str)
-            };
-            let same_name = matches!(new, Action::Add { name: added, .. }
-                if name(b) == Some(added.as_str()));
-            same_name
+            matches!(new, Action::Add { .. })
                 || self.line(a) == self.line(b)
                     && (delete || bought || queued.is_none() || field == queued)
         });
@@ -139,9 +129,7 @@ impl Phone {
             }
             Action::Delete { item_id } => {
                 let id = self.line(item_id).to_string();
-                if let Some(item) = self.items.remove(&id) {
-                    self.deleted.insert(id, item.name);
-                }
+                self.items.remove(&id);
             }
             Action::Dismiss { conflict_id } => self.notices.retain(|n| n.id != *conflict_id),
         }

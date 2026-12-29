@@ -25,6 +25,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
 use tokio_tungstenite::tungstenite::Message;
+use utoipa::ToSchema;
 
 use crate::AppState;
 
@@ -78,7 +79,7 @@ impl Pending {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct User {
     /// The HA user ID.
     pub id: String,
@@ -262,7 +263,7 @@ async fn current_user(mut url: Url, access_token: &str) -> Result<User, String> 
     Err("connection closed".into())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ToSchema)]
 pub struct TokenRequest {
     code: String,
     verifier: String,
@@ -270,13 +271,15 @@ pub struct TokenRequest {
     device_name: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct Token {
     token: String,
     device_id: String,
     user: User,
 }
 
+#[utoipa::path(post, path = "/auth/token", request_body = TokenRequest,
+    responses((status = 200, body = Token), (status = 401)))]
 pub async fn token(
     State(s): State<AppState>,
     Json(request): Json<TokenRequest>,
@@ -355,7 +358,7 @@ async fn authenticate(s: &AppState, headers: &HeaderMap) -> Result<Session, Erro
     })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 pub struct Device {
     id: String,
     name: String,
@@ -365,6 +368,7 @@ pub struct Device {
 }
 
 /// Admins see every phone, others their own.
+#[utoipa::path(get, path = "/devices", responses((status = 200, body = Vec<Device>), (status = 401)))]
 pub async fn devices(
     State(s): State<AppState>,
     Extension(session): Extension<Session>,
@@ -392,6 +396,8 @@ pub async fn devices(
 }
 
 /// Signs a phone out: your own, or any as an HA admin.
+#[utoipa::path(delete, path = "/devices/{id}", params(("id" = String, Path)),
+    responses((status = 204), (status = 401), (status = 404)))]
 pub async fn revoke(
     State(s): State<AppState>,
     Extension(session): Extension<Session>,

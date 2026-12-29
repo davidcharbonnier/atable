@@ -181,6 +181,8 @@ async fn nothing_private_without_a_token() {
     let app = app(None).await;
     let body = json!({"since": 0});
     for token in [None, Some("made-up")] {
+        let events = call(&app, Method::GET, "/events", token, None).await;
+        assert_eq!(events.status, StatusCode::UNAUTHORIZED);
         let reply = call(&app, Method::POST, "/sync", token, Some(body.clone())).await;
         assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
     }
@@ -252,4 +254,29 @@ async fn an_admin_can_sign_out_any_phone_and_others_only_their_own() {
     assert_eq!(reply.status, StatusCode::NO_CONTENT);
     let reply = call(&app, Method::GET, "/devices", Some(&sam), None).await;
     assert_eq!(reply.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn an_app_too_old_to_be_served_is_told_to_update() {
+    let app = app(Some(fake_ha().await)).await;
+    let (token, _) = login(&app, "alex").await;
+    for (protocol, expected) in [("0", 426), ("nonsense", 426), ("1", 200), ("9", 200)] {
+        let request = Request::post("/sync")
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .header("x-atable-protocol", protocol)
+            .body(Body::from(json!({"since": 0}).to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status().as_u16(), expected, "{protocol}");
+    }
+    // Even when this server cannot read what the old app sends.
+    let request = Request::post("/sync")
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-atable-protocol", "0")
+        .body(Body::from("an old format"))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UPGRADE_REQUIRED);
 }

@@ -1,0 +1,603 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "api",
+    "description": "",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/auth/token": {
+      "post": {
+        "tags": [
+          "auth"
+        ],
+        "operationId": "token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Token"
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/devices": {
+      "get": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Admins see every phone, others their own.",
+        "operationId": "devices",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  }
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/devices/{id}": {
+      "delete": {
+        "tags": [
+          "auth"
+        ],
+        "summary": "Signs a phone out: your own, or any as an HA admin.",
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {}
+        }
+      }
+    },
+    "/events": {
+      "get": {
+        "tags": [],
+        "summary": "Server-sent events telling an open app to sync: one on connecting, for what it missed, then\none after each sync that brought changes. They carry no data about the list.",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {}
+        }
+      }
+    },
+    "/sync": {
+      "post": {
+        "tags": [],
+        "operationId": "sync_route",
+        "parameters": [
+          {
+            "name": "x-atable-protocol",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Request"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Response"
+                }
+              }
+            }
+          },
+          "401": {},
+          "426": {
+            "description": "The app is too old and must be updated"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Action": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "item_id",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "quantity": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Quantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "add"
+                ]
+              }
+            }
+          },
+          {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Change"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "item_id"
+                ],
+                "properties": {
+                  "item_id": {
+                    "type": "string"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "type"
+                ],
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "enum": [
+                      "set"
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "required": [
+              "item_id",
+              "type"
+            ],
+            "properties": {
+              "item_id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "delete"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Closes a notice. Choosing the other value is a `Set` or `Delete` followed by this.",
+            "required": [
+              "conflict_id",
+              "type"
+            ],
+            "properties": {
+              "conflict_id": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "dismiss"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "Alias": {
+        "type": "object",
+        "required": [
+          "alias",
+          "item_id"
+        ],
+        "properties": {
+          "alias": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          }
+        }
+      },
+      "Change": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "name"
+                ]
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "quantity"
+                ]
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Quantity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "checked"
+                ]
+              },
+              "value": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
+      "Conflict": {
+        "type": "object",
+        "required": [
+          "id",
+          "item_id",
+          "kind",
+          "theirs"
+        ],
+        "properties": {
+          "by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who made the change that stands (\"Alex set 4 L\"). Absent for `delete`."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "theirs": {}
+        }
+      },
+      "Device": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "user_name",
+          "current"
+        ],
+        "properties": {
+          "current": {
+            "type": "boolean",
+            "description": "The phone asking."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "user_name": {
+            "type": "string"
+          }
+        }
+      },
+      "Item": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "checked",
+          "deleted"
+        ],
+        "properties": {
+          "checked": {
+            "type": "boolean"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Quantity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Op": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Action"
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "base_rev"
+            ],
+            "properties": {
+              "base_rev": {
+                "type": "integer",
+                "format": "int64",
+                "description": "The last revision the device had received when the user made the change. A queued change\nhides what was received since, so a newer change to the same field keeps the queued one's\n`base_rev`; checking it off keeps a queued quantity's, and a delete the lowest among all\nqueued changes to the item. An add takes the lowest among all queued changes to any item:\nby the time it arrives, any line may have its name. Aliased IDs are the same item."
+              },
+              "id": {
+                "type": "string",
+                "description": "Unique per change, so it can be resent."
+              }
+            }
+          }
+        ]
+      },
+      "Quantity": {
+        "type": "object",
+        "required": [
+          "amount"
+        ],
+        "properties": {
+          "amount": {
+            "type": "number",
+            "format": "double"
+          },
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Request": {
+        "type": "object",
+        "required": [
+          "since"
+        ],
+        "properties": {
+          "cursor": {
+            "type": "string",
+            "description": "The `cursor` received with that revision."
+          },
+          "ops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Op"
+            },
+            "description": "Oldest first. A retry must include every change already sent but not yet answered:\nthe response covers only what changed after `since`."
+          },
+          "since": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Send back what changed after this revision."
+          }
+        }
+      },
+      "Response": {
+        "type": "object",
+        "required": [
+          "revision",
+          "cursor",
+          "full",
+          "items",
+          "aliases",
+          "conflicts"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alias"
+            }
+          },
+          "conflicts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Conflict"
+            },
+            "description": "All open notices for this person (not only new ones)."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Send back with `since`."
+          },
+          "full": {
+            "type": "boolean",
+            "description": "`items` is the whole list and replaces the phone's copy. The phone must also set `base_rev`\nto 0 on changes still queued and drop queued `Dismiss`es: they may date from a history\nthe server no longer has."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Item"
+            }
+          },
+          "revision": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "Token": {
+        "type": "object",
+        "required": [
+          "token",
+          "device_id",
+          "user"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "string"
+          },
+          "token": {
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/User"
+          }
+        }
+      },
+      "TokenRequest": {
+        "type": "object",
+        "required": [
+          "code",
+          "verifier",
+          "device_name"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "device_name": {
+            "type": "string",
+            "description": "Shown in the list of phones, to recognise a lost one."
+          },
+          "verifier": {
+            "type": "string"
+          }
+        }
+      },
+      "User": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "is_admin"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The HA user ID."
+          },
+          "is_admin": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
