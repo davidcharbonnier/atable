@@ -1,0 +1,39 @@
+{
+  "name": "@atable/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start",
+    "typecheck": "tsc",
+    "test": "node --test test/*.test.ts",
+    "api-types": "cargo run -q --bin openapi > ../api/openapi.json && openapi-typescript ../api/openapi.json -o src/lib/api-types.ts"
+  },
+  "dependencies": {
+    "@react-native-community/netinfo": "12.0.1",
+    "drizzle-orm": "^0.45.4",
+    "expo": "~58.1.5",
+    "expo-build-properties": "~58.0.12",
+    "expo-crypto": "~58.0.9",
+    "expo-location": "~58.0.24",
+    "expo-secure-store": "~58.0.4",
+    "expo-sqlite": "~58.0.20",
+    "expo-status-bar": "~58.0.6",
+    "expo-system-ui": "~58.0.7",
+    "expo-web-browser": "~58.1.0",
+    "openapi-fetch": "^0.17.0",
+    "react": "19.3.0",
+    "react-native": "0.88.2",
+    "react-native-safe-area-context": "~5.11.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^22.0.0",
+    "@types/react": "~19.3.0",
+    "better-sqlite3": "^12.0.0",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "~6.0.3"
+  }
+}
