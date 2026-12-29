@@ -37,6 +37,13 @@ CREATE TABLE aliases (
     rev     INTEGER NOT NULL
 );
 
+-- Others who deleted an already deleted item without knowing: told too if it comes back.
+CREATE TABLE deleters (
+    item_id TEXT NOT NULL,
+    device  TEXT NOT NULL,
+    PRIMARY KEY (item_id, device)
+);
+
 -- Makes resending harmless.
 CREATE TABLE applied_ops (id TEXT PRIMARY KEY);
 

@@ -46,8 +46,8 @@ pub struct Op {
     pub id: String,
     /// The last revision the device had received when the user made the change. A queued change
     /// hides what was received since, so a newer change to the same field keeps the queued one's
-    /// `base_rev`, and a delete takes the lowest among all queued changes to the item. An add
-    /// counts as every field, and aliased IDs are the same item.
+    /// `base_rev`; checking it off keeps a queued quantity's, and a delete the lowest among all
+    /// queued changes to the item. An add counts as every field, and aliased IDs are the same item.
     pub base_rev: i64,
     #[serde(flatten)]
     pub action: Action,
@@ -203,6 +203,8 @@ struct Stored {
     checked: (bool, i64, String),
     deleted_by: Option<String>,
     created_rev: i64,
+    /// Of its last save. For a deleted item, when it was deleted.
+    rev: i64,
 }
 
 impl Stored {
@@ -227,6 +229,7 @@ impl Stored {
             ),
             deleted_by: r.try_get("deleted_by")?,
             created_rev: r.try_get("created_rev")?,
+            rev: r.try_get("rev")?,
         })
     }
 
@@ -297,24 +300,43 @@ async fn line_named(db: &mut SqliteConnection, name: &str) -> Result<Option<Stor
     Ok(lines.into_iter().find(|item| same_name(&item.name.0, name)))
 }
 
-/// Who last deleted a line of this name after `base`, if not `device`.
-async fn deleter_of(
+/// The last line of this name deleted after `base`, and who deleted it.
+async fn last_deleted(
     db: &mut SqliteConnection,
     name: &str,
-    device: &str,
     base: i64,
-) -> Result<Option<String>, sqlx::Error> {
+) -> Result<Option<(String, String)>, sqlx::Error> {
     let deleted = sqlx::query(
-        "SELECT name, deleted_by FROM items WHERE deleted_by <> ? AND rev > ? ORDER BY rev DESC",
+        "SELECT id, name, deleted_by FROM items
+         WHERE deleted_by IS NOT NULL AND rev > ? ORDER BY rev DESC",
     )
-    .bind(device)
     .bind(base)
     .fetch_all(db)
     .await?;
     Ok(deleted
         .iter()
         .find(|row| same_name(row.get("name"), name))
-        .map(|row| row.get("deleted_by")))
+        .map(|row| (row.get("id"), row.get("deleted_by"))))
+}
+
+/// `deleted` is back as `line`: tells everyone who had deleted it, except `device`.
+async fn tell_deleters(
+    db: &mut SqliteConnection,
+    deleted: &str,
+    first: String,
+    line: &str,
+    device: &str,
+) -> Result<(), sqlx::Error> {
+    let mut deleters: Vec<String> =
+        sqlx::query_scalar("DELETE FROM deleters WHERE item_id = ? RETURNING device")
+            .bind(deleted)
+            .fetch_all(&mut *db)
+            .await?;
+    deleters.push(first);
+    for deleter in deleters.iter().filter(|d| *d != device) {
+        notify(db, line, deleter, "delete", "null".into()).await?;
+    }
+    Ok(())
 }
 
 /// The item an ID stands for, following merged adds.
@@ -458,11 +480,12 @@ async fn add(
             checked: (false, 0, device.into()),
             deleted_by: None,
             created_rev: rev,
+            rev,
         };
         touch(db, id, device, rev, true).await?;
         // Someone else deleted it, unknown to this device: they are told it is back.
-        if let Some(deleter) = deleter_of(db, name, device, base).await? {
-            notify(db, id, &deleter, "delete", "null".into()).await?;
+        if let Some((deleted, deleter)) = last_deleted(db, name, base).await? {
+            tell_deleters(db, &deleted, deleter, id, device).await?;
         }
         return item.save(db, rev).await;
     };
@@ -507,14 +530,10 @@ async fn set(
     let mut revived_from = None;
     if let Some(deleter) = item.deleted_by.clone() {
         // Deleted before this edit arrived. If the editor had not seen that, the item comes back.
-        let deleted_rev: i64 = sqlx::query_scalar("SELECT rev FROM items WHERE id = ?")
-            .bind(&item.id)
-            .fetch_one(&mut *db)
-            .await?;
-        if deleter == device || base >= deleted_rev {
+        if deleter == device || base >= item.rev {
             return Ok(());
         }
-        revived_from = Some(deleter);
+        revived_from = Some((item.id.clone(), deleter));
         // Added again since: the edit goes to that line, so the name keeps one line.
         if let Some(line) = line_named(db, &item.name.0).await? {
             sqlx::query("UPDATE aliases SET item_id = ?, rev = ? WHERE item_id = ?")
@@ -630,8 +649,8 @@ async fn set(
         }
         _ => {}
     }
-    if let Some(deleter) = revived_from {
-        notify(db, &item.id, &deleter, "delete", "null".into()).await?;
+    if let Some((deleted, deleter)) = revived_from {
+        tell_deleters(db, &deleted, deleter, &item.id, device).await?;
     }
     item.save(db, rev).await
 }
@@ -645,7 +664,19 @@ async fn delete(
     let Some(mut item) = find(db, id).await? else {
         return Ok(());
     };
-    if item.deleted_by.is_some() {
+    if let Some(first) = &item.deleted_by {
+        // Deleted by someone else, unknown to this device: it is told if the item is or comes back.
+        if first != device && item.rev > base {
+            if let Some(line) = line_named(db, &item.name.0).await? {
+                notify(db, &line.id, device, "delete", "null".into()).await?;
+            } else {
+                sqlx::query("INSERT OR IGNORE INTO deleters (item_id, device) VALUES (?, ?)")
+                    .bind(&item.id)
+                    .bind(device)
+                    .execute(db)
+                    .await?;
+            }
+        }
         return Ok(());
     }
     let unseen: bool = sqlx::query_scalar(

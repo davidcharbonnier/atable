@@ -80,7 +80,22 @@ impl Phone {
                 return false;
             };
             let delete = matches!(new, Action::Delete { .. });
-            self.line(a) == self.line(b) && (delete || queued.is_none() || field == queued)
+            // Checking off also vouches for the quantity bought.
+            let bought = matches!(
+                (new, &op.action),
+                (
+                    Action::Set {
+                        change: Change::Checked(true),
+                        ..
+                    },
+                    Action::Set {
+                        change: Change::Quantity(_),
+                        ..
+                    }
+                )
+            );
+            self.line(a) == self.line(b)
+                && (delete || bought || queued.is_none() || field == queued)
         });
         hidden.map(|op| op.base_rev).fold(self.since, i64::min)
     }
@@ -701,6 +716,58 @@ async fn a_delete_against_adding_it_again_asks_the_deleter_in_either_order() {
         },
     )
     .await;
+}
+
+#[tokio::test]
+async fn a_buyer_who_never_saw_the_new_quantity_is_told() {
+    let (db, mut a, mut b) = household().await;
+    a.quantity("milk", 4.0);
+    a.sync(&db).await;
+    b.quantity("milk", 2.0);
+    b.sync_some(&db, 0).await;
+    b.check("milk");
+    b.sync(&db).await;
+    assert_eq!(b.amount("milk"), Some(4.0));
+    assert_eq!(b.kinds(), ["bought_quantity"]);
+}
+
+#[tokio::test]
+async fn deleting_what_was_deleted_and_added_again_asks_in_either_order() {
+    both_orders(
+        |a, b| {
+            a.delete("milk");
+            a.add("milk2", "Milk", None);
+            b.delete("milk");
+        },
+        |a, b, _| {
+            assert_eq!(a.items.len(), 1);
+            assert_eq!(b.kinds(), ["delete"]);
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn everyone_who_deleted_an_edited_item_is_asked() {
+    for editor_first in [false, true] {
+        let (db, mut a, mut b) = household().await;
+        let mut c = Phone::new("c");
+        c.sync(&db).await;
+        a.delete("milk");
+        b.delete("milk");
+        c.quantity("milk", 2.0);
+        if editor_first {
+            c.sync(&db).await;
+        }
+        a.sync(&db).await;
+        b.sync(&db).await;
+        c.sync(&db).await;
+        a.sync(&db).await;
+        b.sync(&db).await;
+        assert_eq!(a.kinds(), ["delete"]);
+        assert_eq!(b.kinds(), ["delete"]);
+        assert_eq!(c.items.len(), 1);
+    }
 }
 
 #[tokio::test]
