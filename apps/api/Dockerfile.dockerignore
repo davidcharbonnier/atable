@@ -2,3 +2,4 @@
 !Cargo.toml
 !Cargo.lock
 !apps/api
+apps/api/ha
