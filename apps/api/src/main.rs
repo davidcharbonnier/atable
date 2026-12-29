@@ -39,8 +39,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let addr = env::var("LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:8080".into());
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "listening");
-    axum::serve(listener, api::router(AppState::new(pool.clone(), ha)))
-        .with_graceful_shutdown(shutdown())
+    let state = AppState::new(pool.clone(), ha);
+    axum::serve(listener, api::router(state.clone()))
+        .with_graceful_shutdown(async move {
+            shutdown().await;
+            state.close_events();
+        })
         .await?;
     pool.close().await;
     Ok(())

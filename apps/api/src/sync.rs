@@ -3,14 +3,15 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqliteConnection, SqlitePool, sqlite::SqliteRow};
+use utoipa::ToSchema;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Quantity {
     pub amount: f64,
     pub unit: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "field", content = "value", rename_all = "snake_case")]
 pub enum Change {
     Name(String),
@@ -18,7 +19,7 @@ pub enum Change {
     Checked(bool),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Action {
     Add {
@@ -40,21 +41,21 @@ pub enum Action {
     },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct Op {
     /// Unique per change, so it can be resent.
     pub id: String,
     /// The last revision the device had received when the user made the change. A queued change
     /// hides what was received since, so a newer change to the same field keeps the queued one's
     /// `base_rev`; checking it off keeps a queued quantity's, and a delete the lowest among all
-    /// queued changes to the item. An add counts as every field and also covers changes queued for
-    /// a line of the same name, including one a queued change deletes. Aliased IDs are the same item.
+    /// queued changes to the item. An add takes the lowest among all queued changes to any item:
+    /// by the time it arrives, any line may have its name. Aliased IDs are the same item.
     pub base_rev: i64,
     #[serde(flatten)]
     pub action: Action,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Request {
     /// Send back what changed after this revision.
     pub since: i64,
@@ -67,7 +68,7 @@ pub struct Request {
     pub ops: Vec<Op>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ToSchema)]
 pub struct Item {
     pub id: String,
     pub name: String,
@@ -76,13 +77,13 @@ pub struct Item {
     pub deleted: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Alias {
     pub alias: String,
     pub item_id: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Conflict {
     pub id: i64,
     pub item_id: String,
@@ -92,7 +93,7 @@ pub struct Conflict {
     pub by: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct Response {
     pub revision: i64,
     /// Send back with `since`.
