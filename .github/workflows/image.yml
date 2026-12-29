@@ -7,7 +7,6 @@ on:
     tags: ["api-v*"]
     paths:
       - apps/api/**
-      - packaging/ha/**
       - Cargo.*
       - .github/workflows/image.yml
 
@@ -37,8 +36,8 @@ jobs:
           version=dev
           if [[ $GITHUB_REF == refs/tags/api-v* ]]; then
             version=${GITHUB_REF#refs/tags/api-v}
-            grep -q "^version: \"$version\"" packaging/ha/config.yaml ||
-              { echo "::error::packaging/ha/config.yaml is not at version $version"; exit 1; }
+            grep -q "^version: \"$version\"" apps/api/ha/config.yaml ||
+              { echo "::error::apps/api/ha/config.yaml is not at version $version"; exit 1; }
           fi
           echo "value=$version" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@v3

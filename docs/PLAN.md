@@ -173,8 +173,8 @@ Tools and layout follow [À la carte](https://github.com/davidcharbonnier/alacar
 
 ```
 apps/api/        Rust server
+apps/api/ha/     tells HA how to install and run the server (no server code)
 apps/mobile/     Expo app (Android)
-packaging/ha/    tells HA how to install and run the server (no server code)
 repository.yaml  marks this repository as a source of HA apps
 docs/            this plan and other documentation
 ```
@@ -191,7 +191,7 @@ The integration has its own repository because the Marketplace uses a repository
 **Same as À la carte**
 - pnpm, Conventional Commits checked by commitlint and lefthook, default branch `master`.
 - GitHub Actions publishes the server image to GHCR and attaches the signed APK to releases. Pull requests get test builds.
-- release-please prepares a separate release for the server and the Android app.
+- release-please prepares a separate release for the server and the Android app. It only counts commits that touch the app's folder, so a dependency fix that changes only a root lock file must also raise the version required in `apps/api/Cargo.toml` or `apps/mobile/package.json`.
 
 **Different from À la carte**
 - SQLite instead of Postgres, and the HA Green instead of Google Cloud Run. The image must support `aarch64`.
