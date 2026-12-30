@@ -65,7 +65,8 @@ async fn app(ha: Option<Url>) -> Router {
         .await
         .unwrap();
     let ha = ha.map(|url| HomeAssistant {
-        url: "https://ha.example/".parse().unwrap(),
+        url: Some("https://ha.example/".parse().unwrap()),
+        http_port: Some(8123),
         internal_url: url,
     });
     server::router(AppState::new(db, ha))
@@ -189,6 +190,65 @@ async fn nothing_private_without_a_token() {
     let uri = format!("/auth/login?challenge={}", challenge("secret"));
     let reply = call(&app, Method::GET, &uri, None, None).await;
     assert_eq!(reply.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn without_an_address_phones_are_sent_to_home_assistants_port_on_the_same_host() {
+    let db = server::open(SqliteConnectOptions::from_str("sqlite::memory:").unwrap())
+        .await
+        .unwrap();
+    let ha = HomeAssistant {
+        url: None,
+        http_port: Some(8124),
+        internal_url: "http://homeassistant:8123/".parse().unwrap(),
+    };
+    let app = server::router(AppState::new(db, Some(ha)));
+    let uri = format!("/auth/login?challenge={}", challenge("secret"));
+    let to_ha = call(&app, Method::GET, &uri, None, None)
+        .await
+        .location
+        .unwrap();
+    assert_eq!(to_ha.origin().ascii_serialization(), "http://atable:8124");
+
+    // Not from outside, where Home Assistant may be anywhere.
+    let request = Request::get(&uri)
+        .header(header::HOST, "atable.example:8443")
+        .header("x-forwarded-proto", "https")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[test]
+fn saved_addresses_win_over_what_home_assistant_says() {
+    let pick = |url, internal, core| {
+        HomeAssistant::from_settings(url, internal, core)
+            .unwrap()
+            .map(|ha| (ha.internal_url.to_string(), ha.http_port))
+    };
+    let public = Some("https://ha.example");
+    let found = |internal: &str, port| Some((internal.to_owned(), port));
+    assert_eq!(
+        pick(None, None, Some((false, 80))),
+        found("http://homeassistant/", Some(80))
+    );
+    assert_eq!(
+        pick(public, None, Some((false, 8123))),
+        found("http://homeassistant:8123/", Some(8123))
+    );
+    assert_eq!(
+        pick(public, Some("http://10.0.0.2"), Some((false, 80))),
+        found("http://10.0.0.2/", Some(80))
+    );
+    assert_eq!(
+        pick(public, None, Some((true, 8123))),
+        found("https://ha.example/", None)
+    );
+    assert_eq!(pick(None, None, Some((true, 8123))), None);
+    assert_eq!(pick(None, None, None), None);
+    // No answer from Home Assistant: no port is guessed.
+    assert_eq!(pick(public, None, None), found("https://ha.example/", None));
 }
 
 #[tokio::test]

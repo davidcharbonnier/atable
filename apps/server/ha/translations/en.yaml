@@ -1,0 +1,16 @@
+configuration:
+  ha_url:
+    name: Home Assistant address for phones
+    description: >-
+      Usually leave empty. The address you type in a browser to open Home Assistant, for example
+      http://192.168.1.10:8123. Needed if Home Assistant uses HTTPS, or to log in away from home.
+  ha_internal_url:
+    name: Home Assistant address for this app
+    description: >-
+      Usually leave empty. Set it only if the log says Home Assistant cannot be reached, for
+      example http://192.168.1.10:8123. With SSL, use the https:// name on the certificate.
+  log_level:
+    name: Log level
+    description: Use debug to see every request in the Log tab.
+network:
+  8080/tcp: Enter http://<Home Assistant IP>:<this port> as the home address in the Android app

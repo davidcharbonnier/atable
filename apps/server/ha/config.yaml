@@ -16,9 +16,11 @@ ports_description:
 watchdog: http://[HOST]:[PORT:8080]/health
 # The app stops during a backup, so the database copy is consistent.
 backup: cold
+# Lets the server ask Home Assistant for its port and SSL setting.
+hassio_api: true
 options:
-  ha_url: http://homeassistant.local:8123
-  ha_internal_url: http://homeassistant:8123
+  log_level: info
 schema:
-  ha_url: url
+  ha_url: url?
   ha_internal_url: url?
+  log_level: list(error|warn|info|debug)
