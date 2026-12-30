@@ -8,6 +8,7 @@
     "apps/server": {
       "release-type": "rust",
       "component": "server",
+      "initial-version": "0.1.0",
       "changelog-path": "ha/CHANGELOG.md",
       "extra-files": [
         {
