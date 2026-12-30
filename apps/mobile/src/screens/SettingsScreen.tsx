@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n.ts';
-import { api } from '../lib/client.ts';
+import { api, isServer } from '../lib/client.ts';
 import type { components } from '../lib/api-types.ts';
 import {
   askForWifiName, currentSsid, forgetToken, getToken, loadAddresses, login, saveAddresses,
@@ -22,6 +22,7 @@ export function SettingsScreen({ sync }: { sync: () => void }) {
   const [signedIn, setSignedIn] = useState(false);
   const [phones, setPhones] = useState<Phone[]>([]);
   const [message, setMessage] = useState('');
+  const [connecting, setConnecting] = useState(false);
 
   const save = () =>
     saveAddresses({
@@ -52,16 +53,21 @@ export function SettingsScreen({ sync }: { sync: () => void }) {
 
   async function signIn() {
     save();
-    setMessage('');
+    setMessage(t.connecting);
+    setConnecting(true);
     try {
       const url = await serverAddress();
       if (!url) return setMessage(t.noAddress);
+      if (!(await isServer(url))) return setMessage(`${t.noServer} ${url}`);
+      setMessage('');
       if (await login(url, deviceName.trim() || 'Android')) {
         sync();
         await refresh();
       }
     } catch {
       setMessage(t.signInFailed);
+    } finally {
+      setConnecting(false);
     }
   }
 
@@ -80,7 +86,12 @@ export function SettingsScreen({ sync }: { sync: () => void }) {
     }
   }
 
-  const field = (label: string, value: string, onChange: (v: string) => void, multiline = false) => (
+  const field = (
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    { hint, placeholder, multiline }: { hint?: string; placeholder?: string; multiline?: boolean } = {},
+  ) => (
     <View>
       <Text style={styles.dim}>{label}</Text>
       <TextInput
@@ -89,19 +100,28 @@ export function SettingsScreen({ sync }: { sync: () => void }) {
         onChangeText={onChange}
         onEndEditing={save}
         multiline={multiline}
+        placeholder={placeholder}
+        accessibilityHint={hint}
         autoCapitalize="none"
         autoCorrect={false}
         accessibilityLabel={label}
         placeholderTextColor={colors.dim}
       />
+      {!!hint && <Text style={styles.dim}>{hint}</Text>}
     </View>
   );
 
   return (
     <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
-      {field(t.homeAddress, home, setHome)}
-      {field(t.externalAddress, external, setExternal)}
-      {field(t.networks, networks, setNetworks, true)}
+      {field(t.homeAddress, home, setHome, {
+        hint: t.homeHint,
+        placeholder: 'http://192.168.1.10:8080',
+      })}
+      {field(t.externalAddress, external, setExternal, {
+        hint: t.externalHint,
+        placeholder: 'https://….ts.net:8443',
+      })}
+      {field(t.networks, networks, setNetworks, { hint: t.networksHint, multiline: true })}
       <Text style={styles.dim}>{`${t.currentNetwork}: ${ssid ?? t.unknownNetwork}`}</Text>
       <Pressable
         accessibilityRole="button"
@@ -114,7 +134,12 @@ export function SettingsScreen({ sync }: { sync: () => void }) {
       ) : (
         <>
           {field(t.deviceName, deviceName, setDeviceName)}
-          <Pressable style={styles.button} accessibilityRole="button" onPress={() => void signIn()}>
+          <Pressable
+            style={styles.button}
+            accessibilityRole="button"
+            disabled={connecting}
+            onPress={() => void signIn()}
+          >
             <Text style={styles.buttonText}>{t.signIn}</Text>
           </Pressable>
         </>
