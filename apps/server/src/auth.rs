@@ -37,10 +37,35 @@ const HA_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone)]
 pub struct HomeAssistant {
-    /// As the phone's browser reaches it.
-    pub url: Url,
+    /// As the phone's browser reaches it. `None`: `http_port` on the host the phone used for this
+    /// server, which is right when both run on the same machine.
+    pub url: Option<Url>,
+    /// Where HA answers plain HTTP. `None` if it uses SSL, whose certificate would not match.
+    pub http_port: Option<u16>,
     /// As the server reaches it.
     pub internal_url: Url,
+}
+
+impl HomeAssistant {
+    /// From the two optional settings, and what HA says about itself: whether it uses SSL, and its
+    /// port. `core` is `None` outside HA. `None` is returned when there is no way to reach HA.
+    pub fn from_settings(
+        url: Option<&str>,
+        internal_url: Option<&str>,
+        core: Option<(bool, u16)>,
+    ) -> Result<Option<Self>, <Url as std::str::FromStr>::Err> {
+        // With SSL, the certificate does not cover the local name: `url` has to do.
+        let http_port = core.and_then(|(ssl, port)| (!ssl).then_some(port));
+        let local = http_port.map(|port| format!("http://homeassistant:{port}"));
+        let Some(internal) = internal_url.or(local.as_deref()).or(url) else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            url: url.map(str::parse).transpose()?,
+            internal_url: internal.parse()?,
+            http_port,
+        }))
+    }
 }
 
 /// Logins in progress. In memory: a restart only means starting the login again.
@@ -117,10 +142,13 @@ fn internal(e: impl std::fmt::Display) -> Error {
 }
 
 fn home_assistant(s: &AppState) -> Result<&HomeAssistant, Error> {
-    s.ha.as_deref().ok_or((
-        StatusCode::SERVICE_UNAVAILABLE,
-        "Set the Home Assistant address in the server settings",
-    ))
+    s.ha.as_deref().ok_or_else(|| {
+        tracing::warn!("login refused: ha_url is not set");
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Set ha_url in the server settings",
+        )
+    })
 }
 
 /// This server as the phone reaches it: the home and external addresses both work, because the
@@ -157,11 +185,31 @@ pub async fn login(
         challenge: q.challenge.to_lowercase(),
         client_id: client_id.to_string(),
     });
-    let mut url = ha.url.join("auth/authorize").map_err(internal)?;
+    let ha_url = match &ha.url {
+        Some(url) => url.clone(),
+        // Only at home: from outside, this would send the password to a guess, unencrypted.
+        None => ha
+            .http_port
+            .filter(|_| client_id.scheme() == "http")
+            .and_then(|port| {
+                let mut url = client_id.clone();
+                url.set_port(Some(port)).ok()?;
+                Some(url)
+            })
+            .ok_or_else(|| {
+                tracing::warn!(server = %client_id, "login refused: ha_url is not set");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Set ha_url in the server settings to log in from this address",
+                )
+            })?,
+    };
+    let mut url = ha_url.join("auth/authorize").map_err(internal)?;
     url.query_pairs_mut()
         .append_pair("client_id", client_id.as_str())
         .append_pair("redirect_uri", redirect.as_str())
         .append_pair("state", &state);
+    tracing::info!(server = %client_id, home_assistant = %ha_url, "login started");
     Ok(Redirect::to(url.as_str()))
 }
 
@@ -181,6 +229,7 @@ pub async fn callback(
         client_id,
     }) = s.pending.take(&q.state)
     else {
+        tracing::warn!("Home Assistant came back to a login that is unknown or too old");
         return Err((StatusCode::BAD_REQUEST, "Login expired, start again"));
     };
     let user = tokio::time::timeout(HA_TIMEOUT, identify(ha, &client_id, &q.code))
@@ -202,7 +251,8 @@ async fn identify(ha: &HomeAssistant, client_id: &str, code: &str) -> Result<Use
         access_token: String,
         refresh_token: String,
     }
-    let text = |e: &dyn std::fmt::Display| e.to_string();
+    // `Debug` keeps the cause (DNS, refused, TLS), which `Display` leaves out.
+    let text = |e: &dyn std::fmt::Debug| format!("{e:?}");
     let url = |path| ha.internal_url.join(path).map_err(|e| text(&e));
     let http = reqwest::Client::new();
     let tokens: Tokens = http
@@ -289,6 +339,7 @@ pub async fn token(
         return Err(refused);
     };
     if hash(&request.verifier) != challenge {
+        tracing::warn!("login code presented with the wrong verifier");
         return Err(refused);
     }
     let token = random();
@@ -313,6 +364,13 @@ pub async fn token(
         .await
         .map_err(internal)?;
     tx.commit().await.map_err(internal)?;
+    tracing::info!(
+        user = %user.name,
+        user_id = %user.id,
+        phone = %request.device_name,
+        device = %device_id,
+        "phone signed in"
+    );
     Ok(Json(Token {
         token,
         device_id,
@@ -404,13 +462,16 @@ pub async fn revoke(
     Path(id): Path<String>,
 ) -> Result<StatusCode, Error> {
     let revoked = sqlx::query("UPDATE devices SET revoked = 1 WHERE id = ? AND (? OR user_id = ?)")
-        .bind(id)
+        .bind(&id)
         .bind(session.is_admin)
         .bind(&session.user_id)
         .execute(&s.pool)
         .await
         .map_err(internal)?
         .rows_affected();
+    if revoked > 0 {
+        tracing::info!(device = %id, by = %session.user_id, "phone signed out");
+    }
     Ok(if revoked == 0 {
         StatusCode::NOT_FOUND
     } else {

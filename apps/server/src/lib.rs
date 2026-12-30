@@ -5,10 +5,13 @@ use std::{convert::Infallible, sync::Arc};
 
 use axum::{
     Extension, Json, Router,
-    extract::{FromRequestParts, State},
+    extract::{FromRequestParts, Request, State},
     http::{StatusCode, request::Parts},
-    middleware::from_fn_with_state,
-    response::sse::{Event, KeepAlive, Sse},
+    middleware::{Next, from_fn, from_fn_with_state},
+    response::{
+        Response,
+        sse::{Event, KeepAlive, Sse},
+    },
     routing::{delete, get, post},
 };
 use futures_util::{Stream, stream};
@@ -92,6 +95,16 @@ impl<S: Send + Sync> FromRequestParts<S> for Supported {
 #[openapi(paths(sync_route, events, auth::token, auth::devices, auth::revoke))]
 pub struct ApiDoc;
 
+/// One line per request at `debug`. Without the query, which carries login codes.
+async fn log_request(request: Request, next: Next) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_owned();
+    let response = next.run(request).await;
+    let status = response.status().as_u16();
+    tracing::debug!(%method, path, status, "request");
+    response
+}
+
 pub fn router(state: AppState) -> Router {
     let private = Router::new()
         .route("/sync", post(sync_route))
@@ -106,6 +119,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auth/callback", get(auth::callback))
         .route("/auth/token", post(auth::token))
         .merge(private)
+        .layer(from_fn(log_request))
         .with_state(state)
 }
 
@@ -120,6 +134,7 @@ async fn sync_route(
     Json(request): Json<sync::Request>,
 ) -> Result<Json<sync::Response>, StatusCode> {
     let sends_changes = !request.ops.is_empty();
+    tracing::debug!(changes = request.ops.len(), "sync");
     let result = sync::sync(&state.pool, &session.device_id, request).await;
     // Even after a failure: the changes before the failing one are applied.
     if sends_changes {
