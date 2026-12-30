@@ -27,6 +27,19 @@ export function api(baseUrl: string, token?: string, timeoutMs = TIMEOUT_MS) {
   });
 }
 
+/** Whether the À table server answers there, to say so before a browser shows its own error. */
+export async function isServer(baseUrl: string): Promise<boolean> {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  try {
+    return (await fetch(`${baseUrl}/health`, { signal: abort.signal })).ok;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export type SyncResult = 'ok' | 'unreachable' | 'login' | 'outdated' | 'error';
 
 /** One exchange with the server. A failure changes nothing: the queue is sent again next time. */

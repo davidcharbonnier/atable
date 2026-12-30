@@ -14,7 +14,7 @@ one you are logging in from.
 
 ## First run on a phone
 
-1. Open **Settings**, enter the home address (`http://<Home Assistant IP>:8080`), the external
+1. Open **Settings**, enter the home address (`http://<Home Assistant IP>:8080`: the À table server, not Home Assistant), the external
    address (`https://…`) and the home Wi-Fi names, one per line.
 2. Allow reading the Wi-Fi name.
 3. Log in with Home Assistant.

@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { syncOnce } from '../src/lib/client.ts';
+import { isServer, syncOnce } from '../src/lib/client.ts';
 import { listen } from '../src/lib/live.ts';
 import { migrations } from '../src/lib/schema.ts';
 import {
@@ -365,4 +365,9 @@ test('random offline edits leave every phone with the same list', async () => {
     }
     await s.stop();
   }
+});
+
+test('login starts only where the server answers', async () => {
+  assert.equal(await isServer((await server()).url), true);
+  assert.equal(await isServer(`http://127.0.0.1:${await freePort()}`), false);
 });
