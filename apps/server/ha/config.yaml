@@ -2,7 +2,7 @@ name: À table
 description: Shared grocery list and weekly menu that work without signal
 slug: atable
 # Set by release-please; the server-v<version> tag publishes the matching image.
-version: "0.1.0" # x-release-please-version
+version: "0.2.0" # x-release-please-version
 url: https://github.com/davidcharbonnier/atable
 image: ghcr.io/davidcharbonnier/atable-server
 arch:

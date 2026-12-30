@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/davidcharbonnier/atable/compare/server-v0.1.0...server-v0.2.0) (2026-12-30)
+
+
+### Features
+
+* **server:** find Home Assistant's address and log more ([7c92686](https://github.com/davidcharbonnier/atable/commit/7c926865e22cc01dc4d73168752db6465a69a4eb))
+
 ## 0.1.0 (2026-12-30)
 
 
