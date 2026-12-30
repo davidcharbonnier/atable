@@ -1,6 +1,7 @@
 # À table
 
-The server behind the À table Android app.
+The server behind the À table Android app. It keeps the household's grocery list, syncs it between
+phones, including changes made offline, and logs phones in with Home Assistant.
 
 ## Configuration
 
