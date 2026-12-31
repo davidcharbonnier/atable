@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/davidcharbonnier/atable/compare/mobile-v0.1.0...mobile-v0.2.0) (2026-12-31)
+
+
+### Features
+
+* **mobile:** sign release APKs and attach them to the release ([958e3a7](https://github.com/davidcharbonnier/atable/commit/958e3a78301bb641efaab014155f7bdb36dbf1fb))
+
 ## 0.1.0 (2026-12-30)
 
 
