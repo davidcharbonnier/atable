@@ -1,6 +1,11 @@
 # À table: plan
 
-Status: **step 1 in progress.** What À la carte contributes is in [REUSE.md](REUSE.md).
+Status: **step 2 built, not yet used by the household.**
+
+- Step 1: the server runs on the Green and the Android app has logged in. The sync tests pass. The two-phone offline test and the French voice phrase tests were **skipped, not passed**, so it is still unknown which voice phrase works.
+- Step 2: items, quantities, stores, schedules, categories and product cleanup are in the server and the app. Its screens were built without KitchenOwl notes. They have not been tried on a phone.
+
+What À la carte contributes is in [REUSE.md](REUSE.md).
 
 | Where | Name |
 |---|---|
@@ -25,7 +30,8 @@ It has three parts: an Android app for everyday use, a server running on a Home 
 - Each item is for **a specific store** or **anywhere**. "Anywhere" can exclude a store, for example "anywhere but Lufa".
 - The app remembers each product's usual store and category.
 - In a store, you see that store's items plus the matching "anywhere" ones, grouped by category. Category order can differ per store.
-- Frequent purchases are suggested, never added automatically.
+- Frequent purchases are suggested, never added automatically. A product counts once a day, and is suggested from its second purchase.
+- Stores, categories and products are changed online only; the list, including where each item is bought, works offline.
 
 ### Needs from meals
 - A meal adds a *need* to an item: "Milk (at least 2 cups for crêpes)".
@@ -38,6 +44,8 @@ It has three parts: an Android app for everyday use, a server running on a Home 
 - Both can be changed permanently or for one week.
 - Lufa items have an "in basket" mark, separate from "bought".
 - Items added after the deadline wait for the next order and are marked. "Need it sooner" moves them to "anywhere".
+  - In practice: from the day after the deadline until the delivery day, anything not marked "in basket" is marked. A deadline lasts until the end of its day.
+  - "Need it sooner" means "anywhere but this store", for that purchase only. Adding the item again brings back its usual store. Unticking it does not, so a mistaken tick does not move the item. It does clear the "in basket" mark.
 - Cancelling Lufa means archiving that store. Nothing in the app depends on Lufa existing.
 
 ### Menu
@@ -214,14 +222,14 @@ Step 1 starts by reading À la carte's code, before any project setup: server st
 
 | Step | Build | Finished when |
 |---|---|---|
-| **1. Risky parts** | Server on the Green, HA login, two-address switching, minimal synced list, conflict notice | Two phones edit offline, reconnect and agree, and every grocery-list case in the conflict table passes its test. A quick test tells us which French voice phrase works. |
+| **1. Risky parts** | Server on the Green, HA login, two-address switching, minimal synced list, conflict notice | Two phones edit offline, reconnect and agree, and every grocery-list case in the conflict table passes its test. A quick test tells us which French voice phrase works. *Both phone tests were skipped.* |
 | **2. Grocery list** | Items, quantities, stores, schedules, categories, product cleanup | The household can stop using its current list |
 | **3. Menu** | Meals, ingredients, needs, week view, "to use" tray | A planned week produces a correct list |
 | **4. Home Assistant** | To-do, calendar, next meal, voice, week card, dashboard, Sunday reminder | A meal moved on the kitchen dashboard moves in the app |
 | **5. Recipes** | Import one shared URL, review ingredients, ongoing-recipe screen | A Ricardo recipe goes from Share to the menu |
 | **6. Lufa** | Search link per item in the order view; basket automation only as an experiment | The Sunday order is faster than today |
 
-Step 2 screens wait for the KitchenOwl notes. A design pass follows v1.
+Step 2 did not wait for the KitchenOwl notes. A design pass follows v1.
 
 ### v1 is done when
 - The household has used only this app for two Lufa cycles.
@@ -247,7 +255,7 @@ The meal case is tested when meals arrive in step 3.
 | Tailscale needs a tag on the HA device, which can change existing access | Review access rules before adding it |
 | An older app or integration stops working after a server update | Follow the compatibility rule in section 4 and test it with changes queued by an older app. |
 | HA updates break the integration | Keep it thin. The app works without it. |
-| French voice phrase does not reach our list | Tested in step 1. Fallback: a custom phrase. |
+| French voice phrase does not reach our list | Not tested in step 1: test it in step 4. Fallback: a custom phrase. |
 | Ricardo's terms or page format | One recipe at a time, private copy, source link. Check the terms and a French page before step 5. |
 | Lufa has no official API | Ask Lufa first. Never store the password or place orders automatically. |
 
@@ -256,5 +264,5 @@ The meal case is tested when meals arrive in step 3.
 - **Android app ID:** proposed `io.github.davidcharbonnier.atable`. Must be final before the app goes on everyone's phones in step 2, because changing it means reinstalling.
 - **Visual design:** pass planned after v1.
 - **Website:** decide after the v1 trial.
-- **KitchenOwl notes:** may change the step 2 screens.
+- **KitchenOwl notes:** may still change the list screens.
 - **Lufa's answer** about personal access.
