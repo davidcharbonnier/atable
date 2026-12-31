@@ -3,16 +3,24 @@
 import { asc, eq, lte, sql } from 'drizzle-orm';
 import type { BaseSQLiteDatabase } from 'drizzle-orm/sqlite-core';
 import type { components } from './api-types.ts';
-import { aliases, items, meta, notices, outbox } from './schema.ts';
+import { findProduct, normal, samePlace } from './list.ts';
+import {
+  aliases, categories, items, meta, notices, outbox, products, stores,
+} from './schema.ts';
 
 type Schemas = components['schemas'];
 export type Action = Schemas['Action'];
 export type Change = Schemas['Change'];
 export type Quantity = Schemas['Quantity'];
+export type Place = Schemas['Place'];
+export type CatalogChange = Schemas['CatalogChange'];
 export type SyncRequest = Schemas['Request'];
 export type SyncResponse = Schemas['Response'];
 export type Item = typeof items.$inferSelect;
 export type Notice = typeof notices.$inferSelect;
+export type Store = typeof stores.$inferSelect;
+export type Category = typeof categories.$inferSelect;
+export type Product = typeof products.$inferSelect;
 
 /** expo-sqlite in the app, better-sqlite3 in tests. */
 export type Db = BaseSQLiteDatabase<'sync', unknown>;
@@ -33,6 +41,18 @@ export function list(db: Db): Item[] {
 
 export function openNotices(db: Db): Notice[] {
   return db.select().from(notices).orderBy(asc(notices.id)).all();
+}
+
+export function listStores(db: Db): Store[] {
+  return db.select().from(stores).orderBy(sql`rowid`).all();
+}
+
+export function listCategories(db: Db): Category[] {
+  return db.select().from(categories).orderBy(asc(categories.position)).all();
+}
+
+export function listProducts(db: Db): Product[] {
+  return db.select().from(products).orderBy(asc(products.name)).all();
 }
 
 export function queued(db: Db) {
@@ -71,16 +91,33 @@ function show(db: Db, action: Action) {
   if (action.type === 'dismiss') {
     db.delete(notices).where(eq(notices.id, action.conflict_id)).run();
   } else if (action.type === 'add') {
+    // What the server will fill in: the product's name, usual store and category.
+    const product = findProduct(listProducts(db), action.name);
+    const alias = product && normal(product.name) !== normal(action.name);
     upsert(db, {
-      id: action.item_id, name: action.name, quantity: action.quantity ?? null, checked: false,
+      id: action.item_id,
+      name: alias ? product.name : action.name,
+      quantity: action.quantity ?? null,
+      checked: false,
+      place: action.place ?? product?.place ?? null,
+      category: action.category ?? product?.category ?? null,
+      inBasket: false,
     });
   } else {
     const where = eq(items.id, line(db, action.item_id));
     if (action.type === 'delete') {
       db.delete(items).where(where).run();
     } else {
+      const item = db.select().from(items).where(where).get();
+      if (!item) return;
+      // As on the server: another store, or back on the list, means not ordered yet.
       const change = action.field === 'name' ? { name: action.value }
-        : action.field === 'checked' ? { checked: action.value }
+        : action.field === 'checked'
+          ? { checked: action.value, ...(!action.value && { inBasket: false }) }
+        : action.field === 'place'
+          ? { place: action.value, ...(!samePlace(item.place, action.value) && { inBasket: false }) }
+        : action.field === 'category' ? { category: action.value ?? null }
+        : action.field === 'in_basket' ? { inBasket: action.value }
         : { quantity: action.value ?? null };
       db.update(items).set(change).where(where).run();
     }
@@ -131,8 +168,37 @@ export function request(db: Db, limit?: number): { body: SyncRequest; sent: numb
       since: revision(db),
       cursor: getMeta(db, 'cursor') ?? '',
       ops: ops.map((op) => ({ ...op.action, id: op.id, base_rev: op.baseRev })),
+      resync: getMeta(db, 'resync') === '1',
     },
   };
+}
+
+function receiveCatalog(db: Db, response: SyncResponse) {
+  if (response.full) {
+    db.delete(stores).run();
+    db.delete(categories).run();
+    db.delete(products).run();
+  }
+  for (const { category_order, schedule = null, once = null, ...rest } of response.stores) {
+    const store = { ...rest, categoryOrder: category_order, schedule, once };
+    db.insert(stores).values(store).onConflictDoUpdate({ target: stores.id, set: store }).run();
+  }
+  for (const { deleted, id, name = null, position } of response.categories) {
+    const category = { id, name, position };
+    if (deleted) db.delete(categories).where(eq(categories.id, id)).run();
+    else {
+      db.insert(categories).values(category)
+        .onConflictDoUpdate({ target: categories.id, set: category }).run();
+    }
+  }
+  for (const { deleted, category = null, ...rest } of response.products) {
+    const product = { ...rest, category };
+    if (deleted) db.delete(products).where(eq(products.id, rest.id)).run();
+    else {
+      db.insert(products).values(product)
+        .onConflictDoUpdate({ target: products.id, set: product }).run();
+    }
+  }
 }
 
 /** Merges the answer to a `request` whose last change was `sent`. */
@@ -155,9 +221,24 @@ export function receive(db: Db, response: SyncResponse, sent: number) {
       tx.insert(aliases).values({ alias, itemId: item_id })
         .onConflictDoUpdate({ target: aliases.alias, set: { itemId: item_id } }).run();
     }
-    for (const { deleted, quantity = null, ...item } of response.items) {
-      if (deleted) tx.delete(items).where(eq(items.id, item.id)).run();
-      else upsert(tx, { ...item, quantity });
+    for (const item of response.items) {
+      if (item.deleted) tx.delete(items).where(eq(items.id, item.id)).run();
+      else {
+        upsert(tx, {
+          id: item.id,
+          name: item.name,
+          quantity: item.quantity ?? null,
+          checked: item.checked,
+          place: item.place ?? null,
+          category: item.category ?? null,
+          inBasket: item.in_basket ?? false,
+        });
+      }
+    }
+    // A server not yet updated sends no catalog: ask for everything again once it is.
+    if (response.stores) {
+      receiveCatalog(tx, response);
+      setMeta(tx, 'resync', '');
     }
     tx.delete(notices).run();
     for (const n of response.conflicts) {

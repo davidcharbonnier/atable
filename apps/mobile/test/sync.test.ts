@@ -10,12 +10,12 @@ import { join } from 'node:path';
 import { after, before, test } from 'node:test';
 import Database from 'better-sqlite3';
 import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { isServer, syncOnce } from '../src/lib/client.ts';
+import { changeCatalog, isServer, syncOnce } from '../src/lib/client.ts';
 import { listen } from '../src/lib/live.ts';
 import { migrations } from '../src/lib/schema.ts';
 import {
   type Action, type Change, type Db, act, list, openNotices, queued, receive, request,
-  view,
+  view, listCategories, listProducts, listStores,
 } from '../src/lib/store.ts';
 
 const SERVER = new URL('../../../target/debug/server', import.meta.url).pathname;
@@ -311,6 +311,74 @@ test('a reply that stalls after its headers is given up', { timeout: 10_000 }, a
   stalling.close();
 });
 
+test('the catalog reaches phones, and what is remembered shows before syncing', async () => {
+  const { s, a, b } = await household();
+  const change = (body: Parameters<typeof changeCatalog>[2]) =>
+    changeCatalog(s.url, a.token, body);
+  assert.equal(await change({ type: 'store', id: 'lufa', name: 'Lufa', archived: false }), 'ok');
+  const schedule = { deadline: 6, delivery: 0 };
+  assert.equal(await change({ type: 'store_schedule', id: 'lufa', schedule, once: null }), 'ok');
+  a.set('milk', { field: 'place', value: { store: 'lufa' } });
+  a.set('milk', { field: 'category', value: 'dairy' });
+  await a.sync(s);
+  const milk = listProducts(a.db).find((p) => p.name === 'Milk')!;
+  assert.equal(await change({
+    type: 'product', id: milk.id, name: 'Milk', aliases: ['lait'],
+    place: milk.place!, category: milk.category,
+  }), 'ok');
+  a.add('bread', 'Bread');
+  await a.sync(s);
+  const bread = listProducts(a.db).find((p) => p.name === 'Bread')!;
+  assert.equal(await change({
+    type: 'product', id: bread.id, name: 'lait', aliases: [], place: {}, category: null,
+  }), 'taken');
+
+  a.delete('milk');
+  await a.sync(s);
+  await b.sync(s);
+  assert.deepEqual(listStores(b.db).map((x) => [x.name, x.schedule]), [['Lufa', schedule]]);
+  assert.equal(listCategories(b.db).length, 12);
+  b.add('again', 'LAIT'); // still offline
+  const line = b.item('again')!;
+  assert.deepEqual([line.name, line.place?.store, line.category], ['Milk', 'lufa', 'dairy']);
+  await b.sync(s);
+  assert.equal(b.item('again')?.name, 'Milk');
+  await s.stop();
+});
+
+test('an updated app fetches what its older version ignored, keeping its queue', async () => {
+  const { s, a, b } = await household();
+  a.set('milk', { field: 'category', value: 'dairy' });
+  await a.sync(s);
+  // The phone as the first version left it: synced, with a change still queued.
+  const sqlite = new Database(':memory:');
+  sqlite.exec(migrations[0]!);
+  sqlite.prepare('INSERT INTO items (id, name, quantity, checked) VALUES (?, ?, ?, 0)')
+    .run('milk', 'Milk', JSON.stringify({ amount: 1, unit: 'L' }));
+  const { body } = request(b.db);
+  const full = await (await fetch(`${s.url}/sync`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${b.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ ...body, since: 0, ops: [] }),
+  })).json() as { revision: number; cursor: string };
+  const meta = sqlite.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
+  meta.run('since', String(full.revision));
+  meta.run('cursor', full.cursor);
+  sqlite.prepare('INSERT INTO outbox (id, base_rev, action) VALUES (?, ?, ?)').run(
+    randomUUID(), full.revision,
+    JSON.stringify({ type: 'set', item_id: 'milk', field: 'checked', value: true }));
+  for (const migration of migrations.slice(1)) sqlite.exec(migration);
+  b.db = drizzle(sqlite);
+
+  await b.sync(s);
+  assert.equal(b.item('milk')?.category, 'dairy');
+  assert.equal(b.item('milk')?.checked, true);
+  assert.equal(listCategories(b.db).length, 12);
+  assert.deepEqual(b.kinds(), []);
+  assert.equal(request(b.db).body.resync, false);
+  await s.stop();
+});
+
 test('a failed sync keeps the queue', async () => {
   const phone = new Phone('offline');
   phone.add('x', 'Bread');
@@ -332,7 +400,7 @@ test('random offline edits leave every phone with the same list', async () => {
     for (let step = 0; step < 60; step++) {
       const phone = phones[roll(3)]!;
       const ids = phone.items().map((i) => i.id);
-      const choice = ids.length === 0 ? 0 : roll(10);
+      const choice = ids.length === 0 ? 0 : roll(11);
       const id = ids[roll(Math.max(ids.length, 1))] ?? '';
       const pending = sent.get(phone) ?? 0;
       const count = () => pending + roll(queued(phone.db).length - pending + 1);
@@ -343,7 +411,14 @@ test('random offline edits leave every phone with the same list', async () => {
       else if (choice === 2) phone.set(id, { field: 'checked', value: roll(2) === 0 });
       else if (choice === 3) phone.set(id, { field: 'name', value: ['Milk', 'Eggs'][roll(2)]! });
       else if (choice === 4) phone.delete(id);
-      else if (choice === 5) {
+      else if (choice === 10) {
+        phone.set(id, ([
+          { field: 'place', value: { store: ['lufa', 'iga'][roll(2)]! } },
+          { field: 'place', value: { except: 'lufa', once: true } },
+          { field: 'category', value: 'dairy' },
+          { field: 'in_basket', value: roll(2) === 0 },
+        ] as Change[])[roll(4)]!);
+      } else if (choice === 5) {
         const n = count();
         await phone.syncSome(s, n, true);
         sent.set(phone, n);
