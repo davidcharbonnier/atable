@@ -173,8 +173,45 @@ async fn a_logged_in_phone_syncs() {
     assert_eq!(
         reply.body["items"],
         json!([{"id": "m", "name": "Milk", "quantity": {"amount": 2.0, "unit": "L"},
-                "checked": true, "deleted": false}])
+                "checked": true, "deleted": false, "category": null, "in_basket": false,
+                "place": {"store": null, "except": null, "once": false}}])
     );
+    // What a phone updating from an older app asks for.
+    let body = json!({"since": reply.body["revision"], "cursor": reply.body["cursor"],
+                      "resync": true});
+    let again = call(&app, Method::POST, "/sync", Some(&token), Some(body)).await;
+    assert_eq!(again.body["full"], false);
+    assert_eq!(again.body["items"], reply.body["items"]);
+    assert_eq!(again.body["categories"].as_array().unwrap().len(), 12);
+}
+
+#[tokio::test]
+async fn the_catalog_is_edited_with_a_token_and_reaches_phones() {
+    let app = app(Some(fake_ha().await)).await;
+    let change = json!({"type": "store", "id": "lufa", "name": " Lufa ", "archived": false});
+    let refused = call(&app, Method::POST, "/catalog", None, Some(change.clone())).await;
+    assert_eq!(refused.status, StatusCode::UNAUTHORIZED);
+    let (token, _) = login(&app, "alex").await;
+    let send = async |body: Value| {
+        call(&app, Method::POST, "/catalog", Some(&token), Some(body))
+            .await
+            .status
+    };
+    assert_eq!(send(change).await, StatusCode::NO_CONTENT);
+    let week = json!({"type": "store_schedule", "id": "lufa", "once": null,
+                      "schedule": {"deadline": 7, "delivery": 0}});
+    assert_eq!(send(week).await, StatusCode::UNPROCESSABLE_ENTITY);
+    let missing = json!({"type": "store_order", "id": "nope", "category_order": []});
+    assert_eq!(send(missing).await, StatusCode::NOT_FOUND);
+    let reply = call(
+        &app,
+        Method::POST,
+        "/sync",
+        Some(&token),
+        Some(json!({"since": 0})),
+    )
+    .await;
+    assert_eq!(reply.body["stores"][0]["name"], "Lufa");
 }
 
 #[tokio::test]
