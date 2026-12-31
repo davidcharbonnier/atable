@@ -33,6 +33,7 @@ const config: ExpoConfig = {
   plugins: [
     'expo-secure-store',
     'expo-sqlite',
+    './plugins/with-release-signing.cjs',
     // The home address is plain HTTP. The app itself requires HTTPS for the external one.
     ['expo-build-properties', { android: { usesCleartextTraffic: true } }],
   ],

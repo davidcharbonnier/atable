@@ -12,6 +12,16 @@ Each pull request builds an APK (the `Android` workflow, artifact `atable-debug-
 release builds both answer the server's `atable://` login link: if both are installed, pick the
 one you are logging in from.
 
+## Release signing
+
+Merging the mobile release PR builds the APK and attaches it to the GitHub release. It is signed
+with the household's keystore, kept in the repository secrets `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Keep a backup of the keystore and its
+password: without them, installed apps cannot be updated.
+
+If the APK build fails because of a secret, fix it and choose **Re-run failed jobs**: re-running
+all jobs skips the APK, because the release already exists.
+
 ## First run on a phone
 
 1. Open **Settings**, enter the home address (`http://<Home Assistant IP>:8080`: the À table server, not Home Assistant), the external

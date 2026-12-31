@@ -32,10 +32,14 @@ jobs:
       - run: pnpm exec expo prebuild --platform android --no-install
         working-directory: apps/mobile
       - uses: gradle/actions/setup-gradle@v4
-      # A release build, so it runs without a development server. Signed with the template's
-      # debug key until there is a release keystore.
+      # A release build, so it runs without a development server. PR builds get no secrets: they
+      # sign with the template's public debug key, through the same code as a release.
       - run: ./gradlew assembleRelease --build-cache
         working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: debug.keystore
+          ANDROID_KEYSTORE_PASSWORD: android
+          ANDROID_KEY_ALIAS: androiddebugkey
       - uses: actions/upload-artifact@v4
         with:
           name: atable-debug-apk
