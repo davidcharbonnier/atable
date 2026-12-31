@@ -1,14 +1,11 @@
 # release-please keeps one release PR per app (server, mobile). Merging it creates the tag and the
-# GitHub Release. A server-v* tag then publishes the server image (image.yml).
+# GitHub Release. A server-v* tag then publishes the server image (image.yml), and a mobile release
+# gets its signed APK here.
 name: Release
 
 on:
   push:
     branches: [master]
-
-concurrency:
-  group: release
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -16,6 +13,13 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
+    # On the job, not the workflow: an APK build must not hold up the next release.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    outputs:
+      mobile: ${{ steps.release.outputs['apps/mobile--release_created'] }}
+      mobile_tag: ${{ steps.release.outputs['apps/mobile--tag_name'] }}
     steps:
       # GITHUB_TOKEN events do not start workflows: an App token makes the tag publish the image
       # and CI run on release PRs.
@@ -26,5 +30,51 @@ jobs:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - uses: googleapis/release-please-action@v4
+        id: release
         with:
           token: ${{ steps.app-token.outputs.token }}
+
+  mobile-apk:
+    needs: release-please
+    if: needs.release-please.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.release-please.outputs.mobile_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: 17
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm exec expo prebuild --platform android --no-install
+        working-directory: apps/mobile
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Set up the release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          : "${KEYSTORE_BASE64:?ANDROID_KEYSTORE_BASE64 is not set: a release APK must not be debug-signed}"
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+      - run: ./gradlew assembleRelease --build-cache
+        working-directory: apps/mobile/android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release.keystore
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      - name: Attach the APK to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp apps/mobile/android/app/build/outputs/apk/release/app-release.apk "atable-$TAG.apk"
+          gh release upload "$TAG" "atable-$TAG.apk" --clobber

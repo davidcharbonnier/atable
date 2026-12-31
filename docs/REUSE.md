@@ -11,9 +11,9 @@ Read at [`b12f79a`](https://github.com/davidcharbonnier/alacarte/commit/b12f79a)
 | Bearer guard that loads the user on each request | Done, in `auth.rs` |
 | `openapi` binary writing `openapi.json`, `openapi-typescript` + `openapi-fetch` client, CI check that both are current | Done |
 | Request timeout middleware, the probe in `connectivity.ts` (`/health`, 3 s) | Timeout done. No probe: the phone picks home or external from the Wi-Fi name |
-| Release signing Expo plugin, `versionCode` formula, `APP_VARIANT=debug` | `APP_VARIANT=debug` and formula done. Signing with the first signed APK |
+| Release signing Expo plugin, `versionCode` formula, `APP_VARIANT=debug` | Done |
 | Distroless Dockerfile, without `cargo-chef` | Done, built for `amd64` and `aarch64` |
-| release-please config, APK attached to the release, PR snapshot builds | release-please and PR test APK done. Attaching the APK waits for signing |
+| release-please config, APK attached to the release, PR snapshot builds | Done |
 | commitlint, lefthook, conventional scopes | Done, with our own scopes |
 
 ## Change
