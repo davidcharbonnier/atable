@@ -2,7 +2,10 @@
 
 use std::{collections::BTreeMap, str::FromStr};
 
-use server::sync::{Action, Change, Conflict, Item, Op, Quantity, Request, Response, sync};
+use server::{
+    catalog::{self, CatalogChange, CatalogError, Product},
+    sync::{Action, Change, Conflict, Item, Op, Place, Quantity, Request, Response, sync},
+};
 use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 
 async fn server() -> SqlitePool {
@@ -107,6 +110,8 @@ impl Phone {
                 item_id,
                 name,
                 quantity,
+                place,
+                category,
             } => {
                 let item = Item {
                     id: item_id.clone(),
@@ -114,6 +119,9 @@ impl Phone {
                     quantity: quantity.clone(),
                     checked: false,
                     deleted: false,
+                    place: place.clone().unwrap_or_default(),
+                    category: category.clone(),
+                    in_basket: false,
                 };
                 self.items.insert(item_id.clone(), item);
             }
@@ -123,7 +131,18 @@ impl Phone {
                     match change.clone() {
                         Change::Name(v) => item.name = v,
                         Change::Quantity(v) => item.quantity = v,
-                        Change::Checked(v) => item.checked = v,
+                        Change::Checked(v) => {
+                            item.checked = v;
+                            item.in_basket &= v;
+                        }
+                        Change::Place(v) => {
+                            if (&item.place.store, &item.place.except) != (&v.store, &v.except) {
+                                item.in_basket = false;
+                            }
+                            item.place = v;
+                        }
+                        Change::Category(v) => item.category = v,
+                        Change::InBasket(v) => item.in_basket = v,
                     }
                 }
             }
@@ -140,6 +159,8 @@ impl Phone {
             item_id: id.into(),
             name: name.into(),
             quantity: amount.map(litres),
+            place: None,
+            category: None,
         });
     }
 
@@ -168,6 +189,7 @@ impl Phone {
             since: self.since,
             cursor: self.cursor.clone(),
             ops: self.outbox[..count].to_vec(),
+            resync: false,
         };
         sync(db, self.name, request).await.unwrap()
     }
@@ -841,18 +863,51 @@ async fn random_offline_edits_leave_every_phone_with_the_same_list() {
         for step in 0..60 {
             let phone = &mut phones[roll(3)];
             let ids: Vec<String> = phone.items.keys().cloned().collect();
-            let choice = if ids.is_empty() { 0 } else { roll(10) };
+            let choice = if ids.is_empty() { 0 } else { roll(12) };
             let id = ids.get(roll(ids.len().max(1))).cloned().unwrap_or_default();
             match choice {
                 0 => {
-                    let name = ["Milk", "Eggs", "Bread"][roll(3)];
+                    let name = ["Milk", "Eggs", "Bread", "lait"][roll(4)];
                     let amount = [None, Some(1.0), Some(2.0)][roll(3)];
                     phone.add(&format!("{}-{step}", phone.name), name, amount);
                 }
                 1 => phone.quantity(&id, roll(3) as f64),
+                7 => {
+                    let change = match roll(4) {
+                        0 => Change::Place(at(["lufa", "iga"][roll(2)])),
+                        1 => Change::Place(Place::default()),
+                        2 => Change::InBasket(roll(2) == 0),
+                        _ => Change::Category([None, Some("dairy".to_string())][roll(2)].clone()),
+                    };
+                    phone.set(&id, change);
+                }
                 2 => phone.set(&id, Change::Checked(roll(2) == 0)),
                 3 => phone.set(&id, Change::Name(["Milk", "Eggs"][roll(2)].into())),
                 4 => phone.delete(&id),
+                8 => {
+                    let mut all = products(&db).await;
+                    if all.is_empty() {
+                        continue;
+                    }
+                    let mut one = all.swap_remove(roll(all.len()));
+                    let edit = match (roll(4), all.first()) {
+                        (0, Some(other)) => CatalogChange::ProductMerge {
+                            from: one.id,
+                            into: other.id.clone(),
+                        },
+                        (1, _) => CatalogChange::ProductDelete { id: one.id },
+                        (2, _) => {
+                            one.name = ["Milk", "lait", "Oats"][roll(3)].into();
+                            edit(one)
+                        }
+                        _ => {
+                            one.aliases = vec![["lait", "Eggs"][roll(2)].into()];
+                            edit(one)
+                        }
+                    };
+                    // Refused when the name is taken.
+                    let _ = change(&db, edit).await;
+                }
                 6 => {
                     if let Some(notice) = phone.notices.first() {
                         let conflict_id = notice.id;
@@ -883,5 +938,261 @@ async fn random_offline_edits_leave_every_phone_with_the_same_list() {
                 phone.name
             );
         }
+    }
+}
+
+fn at(store: &str) -> Place {
+    Place {
+        store: Some(store.into()),
+        ..Place::default()
+    }
+}
+
+/// The catalog as a phone joining now receives it.
+async fn products(db: &SqlitePool) -> Vec<Product> {
+    let response = Phone::new("new").send(db, 0).await;
+    response
+        .products
+        .into_iter()
+        .filter(|p| !p.deleted)
+        .collect()
+}
+
+async fn product(db: &SqlitePool, name: &str) -> Product {
+    let all = products(db).await;
+    all.into_iter().find(|p| p.name == name).unwrap()
+}
+
+async fn change(db: &SqlitePool, change: CatalogChange) -> Result<(), CatalogError> {
+    register(db, "a", "a").await;
+    catalog::change(db, "a", change).await
+}
+
+fn edit(product: Product) -> CatalogChange {
+    CatalogChange::Product {
+        id: product.id,
+        name: product.name,
+        aliases: product.aliases,
+        place: product.place,
+        category: product.category,
+    }
+}
+
+#[tokio::test]
+async fn the_usual_store_and_category_are_remembered() {
+    let (db, mut a, _) = household().await;
+    a.set("milk", Change::Place(at("iga")));
+    a.set("milk", Change::Category(Some("dairy".into())));
+    a.sync(&db).await;
+    a.delete("milk");
+    a.add("milk2", "milk", None);
+    a.sync(&db).await;
+    let line = &a.items["milk2"];
+    assert_eq!(line.place, at("iga"));
+    assert_eq!(line.category.as_deref(), Some("dairy"));
+}
+
+#[tokio::test]
+async fn needing_it_sooner_is_for_one_purchase_only() {
+    let (db, mut a, _) = household().await;
+    a.set("milk", Change::Place(at("lufa")));
+    a.set("milk", Change::InBasket(true));
+    a.sync(&db).await;
+    let sooner = Place {
+        except: Some("lufa".into()),
+        once: true,
+        store: None,
+    };
+    a.set("milk", Change::Place(sooner.clone()));
+    a.sync(&db).await;
+    assert_eq!(
+        (&a.items["milk"].place, a.items["milk"].in_basket),
+        (&sooner, false)
+    );
+    a.check("milk");
+    a.sync(&db).await;
+    a.add("milk2", "Milk", None);
+    a.sync(&db).await;
+    assert_eq!(a.items["milk"].place, at("lufa"));
+    assert!(!a.items["milk"].checked);
+}
+
+#[tokio::test]
+async fn two_different_stores_keep_the_first_and_ask_the_second() {
+    both_orders(
+        |a, b| {
+            a.set("milk", Change::Place(at("iga")));
+            b.set("milk", Change::Place(at("lufa")));
+        },
+        |a, b, a_first| {
+            let (first, second, kept) = if a_first {
+                (a, b, "iga")
+            } else {
+                (b, a, "lufa")
+            };
+            assert_eq!(first.items["milk"].place, at(kept));
+            assert!(first.notices.is_empty());
+            assert_eq!(second.kinds(), ["place"]);
+            assert_eq!(second.notices[0].by.as_deref(), Some(first.name));
+        },
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn purchases_are_counted_once_a_day() {
+    let (db, mut a, _) = household().await;
+    for checked in [true, false, true] {
+        a.set("milk", Change::Checked(checked));
+        a.sync(&db).await;
+    }
+    assert_eq!(product(&db, "Milk").await.purchases, 1);
+}
+
+#[tokio::test]
+async fn an_alias_finds_the_product_and_its_line() {
+    let db = server().await;
+    let mut a = Phone::new("a");
+    a.add("lait", "Lait", None);
+    a.sync(&db).await;
+    let mut lait = product(&db, "Lait").await;
+    lait.aliases = vec!["milk".into(), " LAIT ".into()];
+    change(&db, edit(lait)).await.unwrap();
+    assert_eq!(product(&db, "Lait").await.aliases, ["milk"]);
+    a.add("m", "Milk", Some(2.0));
+    a.sync(&db).await;
+    assert_eq!(a.items.len(), 1);
+    assert_eq!(
+        (a.items["lait"].name.as_str(), a.amount("lait")),
+        ("Lait", Some(2.0))
+    );
+
+    a.add("bread", "Pain", None);
+    a.sync(&db).await;
+    let mut pain = product(&db, "Pain").await;
+    pain.name = "Milk".into();
+    let taken = change(&db, edit(pain)).await;
+    assert!(matches!(taken, Err(CatalogError::NameTaken)));
+}
+
+#[tokio::test]
+async fn merging_products_renames_their_lines_and_keeps_the_old_name() {
+    let db = server().await;
+    let (mut a, mut b) = (Phone::new("a"), Phone::new("b"));
+    a.add("x", "Tomate", None);
+    a.set("x", Change::Place(at("iga")));
+    a.add("y", "Tomates", None);
+    a.sync(&db).await;
+    b.sync(&db).await;
+    let (from, into) = (
+        product(&db, "Tomate").await.id,
+        product(&db, "Tomates").await.id,
+    );
+    change(&db, CatalogChange::ProductMerge { from, into })
+        .await
+        .unwrap();
+    let merged = product(&db, "Tomates").await;
+    assert_eq!(merged.aliases, ["Tomate"]);
+    assert_eq!(merged.place, at("iga"));
+    assert_eq!(products(&db).await.len(), 1);
+    b.sync(&db).await;
+    assert_eq!(b.items["x"].name, "Tomates");
+}
+
+/// What the released 0.2.0 app sends: no place, category or `resync`.
+#[tokio::test]
+async fn changes_queued_by_an_older_app_still_apply() {
+    let request: Request = serde_json::from_value(serde_json::json!({"since": 0, "ops": [
+        {"id": "1", "base_rev": 0, "type": "add", "item_id": "m", "name": "Milk", "quantity": null},
+        {"id": "2", "base_rev": 0, "type": "set", "item_id": "m", "field": "checked",
+         "value": true},
+    ]}))
+    .unwrap();
+    let db = server().await;
+    register(&db, "old", "old").await;
+    let response = sync(&db, "old", request).await.unwrap();
+    assert!(response.items[0].checked);
+}
+
+#[tokio::test]
+async fn an_order_mark_and_a_move_to_another_store_ask_whoever_ordered() {
+    for a_first in [true, false] {
+        let (db, mut a, mut b) = household().await;
+        a.set("milk", Change::Place(at("lufa")));
+        settle(&db, &mut a, &mut b).await;
+        a.set("milk", Change::InBasket(true));
+        b.set("milk", Change::Place(at("iga")));
+        if a_first {
+            settle(&db, &mut a, &mut b).await;
+        } else {
+            settle(&db, &mut b, &mut a).await;
+        }
+        a.sync(&db).await;
+        assert!(!a.items["milk"].in_basket);
+        assert_eq!(a.kinds(), ["in_basket"]);
+        assert_eq!(a.notices[0].theirs, serde_json::json!(true));
+        assert!(b.notices.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn the_same_store_just_this_time_or_not_is_no_conflict() {
+    both_orders(
+        |a, b| {
+            let once = Place {
+                once: true,
+                ..at("iga")
+            };
+            a.set("milk", Change::Place(once));
+            b.set("milk", Change::Place(at("iga")));
+        },
+        |a, b, _| assert!(a.notices.is_empty() && b.notices.is_empty()),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_line_under_an_alias_is_not_added_twice() {
+    let (db, mut a, _) = household().await;
+    let mut milk = product(&db, "Milk").await;
+    milk.aliases = vec!["lait".into()];
+    change(&db, edit(milk)).await.unwrap();
+    a.set("milk", Change::Name("lait".into()));
+    a.sync(&db).await;
+    a.add("again", "Lait", None);
+    a.sync(&db).await;
+    assert_eq!(a.items.len(), 1);
+}
+
+#[tokio::test]
+async fn a_renamed_line_keeps_its_store_and_category() {
+    let (db, mut a, _) = household().await;
+    a.set("milk", Change::Place(at("lufa")));
+    a.set("milk", Change::Category(Some("dairy".into())));
+    a.set("milk", Change::Name("Oat milk".into()));
+    a.sync(&db).await;
+    let oat = product(&db, "Oat milk").await;
+    assert_eq!(
+        (oat.place, oat.category.as_deref()),
+        (at("lufa"), Some("dairy"))
+    );
+}
+
+#[tokio::test]
+async fn unticking_over_an_unseen_order_mark_asks_whoever_ordered() {
+    for a_first in [true, false] {
+        let (db, mut a, mut b) = household().await;
+        a.set("milk", Change::InBasket(true));
+        b.check("milk");
+        b.set("milk", Change::Checked(false));
+        if a_first {
+            settle(&db, &mut a, &mut b).await;
+        } else {
+            settle(&db, &mut b, &mut a).await;
+        }
+        a.sync(&db).await;
+        assert!(!a.items["milk"].in_basket);
+        assert_eq!(a.kinds(), ["in_basket"]);
+        assert!(b.notices.is_empty());
     }
 }

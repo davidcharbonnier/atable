@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod catalog;
 pub mod sync;
 
 use std::{convert::Infallible, sync::Arc};
@@ -60,6 +61,12 @@ impl AppState {
         }
     }
 
+    /// Tells listening phones to sync.
+    fn changed(&self) {
+        self.changes
+            .send_if_modified(|count| count.as_mut().map(|c| *c += 1).is_some());
+    }
+
     /// Ends the event streams, which would otherwise keep the server from stopping.
     pub fn close_events(&self) {
         self.changes.send_replace(None);
@@ -92,7 +99,14 @@ impl<S: Send + Sync> FromRequestParts<S> for Supported {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(sync_route, events, auth::token, auth::devices, auth::revoke))]
+#[openapi(paths(
+    sync_route,
+    catalog_route,
+    events,
+    auth::token,
+    auth::devices,
+    auth::revoke
+))]
 pub struct ApiDoc;
 
 /// One line per request at `debug`. Without the query, which carries login codes.
@@ -108,6 +122,7 @@ async fn log_request(request: Request, next: Next) -> Response {
 pub fn router(state: AppState) -> Router {
     let private = Router::new()
         .route("/sync", post(sync_route))
+        .route("/catalog", post(catalog_route))
         .route("/events", get(events))
         .route("/devices", get(auth::devices))
         .route("/devices/{id}", delete(auth::revoke))
@@ -138,14 +153,37 @@ async fn sync_route(
     let result = sync::sync(&state.pool, &session.device_id, request).await;
     // Even after a failure: the changes before the failing one are applied.
     if sends_changes {
-        state
-            .changes
-            .send_if_modified(|count| count.as_mut().map(|c| *c += 1).is_some());
+        state.changed();
     }
     result.map(Json).map_err(|e| {
         tracing::error!(error = %e, "sync failed");
         StatusCode::INTERNAL_SERVER_ERROR
     })
+}
+
+/// One change to the stores, categories or products. The phone then syncs to receive it.
+#[utoipa::path(post, path = "/catalog", request_body = catalog::CatalogChange,
+    responses((status = 204), (status = 401), (status = 404),
+        (status = 409, description = "Another product already has that name"), (status = 422)))]
+async fn catalog_route(
+    State(state): State<AppState>,
+    Extension(session): Extension<auth::Session>,
+    Json(change): Json<catalog::CatalogChange>,
+) -> StatusCode {
+    use catalog::CatalogError;
+    match catalog::change(&state.pool, &session.device_id, change).await {
+        Ok(()) => {
+            state.changed();
+            StatusCode::NO_CONTENT
+        }
+        Err(CatalogError::Unknown) => StatusCode::NOT_FOUND,
+        Err(CatalogError::NameTaken) => StatusCode::CONFLICT,
+        Err(CatalogError::Invalid) => StatusCode::UNPROCESSABLE_ENTITY,
+        Err(CatalogError::Database(e)) => {
+            tracing::error!(error = %e, "catalog change failed");
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    }
 }
 
 /// Server-sent events telling an open app to sync: one on connecting, for what it missed, then

@@ -40,6 +40,32 @@
         }
       }
     },
+    "/catalog": {
+      "post": {
+        "tags": [],
+        "summary": "One change to the stores, categories or products. The phone then syncs to receive it.",
+        "operationId": "catalog_route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CatalogChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {},
+          "401": {},
+          "404": {},
+          "409": {
+            "description": "Another product already has that name"
+          },
+          "422": {}
+        }
+      }
+    },
     "/devices": {
       "get": {
         "tags": [
@@ -166,11 +192,28 @@
               "type"
             ],
             "properties": {
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "item_id": {
                 "type": "string"
               },
               "name": {
                 "type": "string"
+              },
+              "place": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Place",
+                    "description": "Absent unless the user chose: the product's usual one then applies."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "quantity": {
                 "oneOf": [
@@ -277,6 +320,271 @@
           }
         }
       },
+      "CatalogChange": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Creates the store or renames it, and archives or restores it.",
+            "required": [
+              "id",
+              "name",
+              "archived",
+              "type"
+            ],
+            "properties": {
+              "archived": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "store"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "once": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/WeekSchedule"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "schedule": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/Schedule"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "store_schedule"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "category_order",
+              "type"
+            ],
+            "properties": {
+              "category_order": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "store_order"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Creates the category, last, or renames it.",
+            "required": [
+              "id",
+              "name",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "category"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "The household's order, first to last.",
+            "required": [
+              "ids",
+              "type"
+            ],
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "category_order"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "category_delete"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "id",
+              "name",
+              "aliases",
+              "place",
+              "type"
+            ],
+            "properties": {
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "place": {
+                "$ref": "#/components/schemas/Place"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "product"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "`from` becomes another name for `into`, and its lines on the list take that name.",
+            "required": [
+              "from",
+              "into",
+              "type"
+            ],
+            "properties": {
+              "from": {
+                "type": "string"
+              },
+              "into": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "product_merge"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Forgets what was remembered. Lines on the list stay.",
+            "required": [
+              "id",
+              "type"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "type": {
+                "type": "string",
+                "enum": [
+                  "product_delete"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "Category": {
+        "type": "object",
+        "required": [
+          "id",
+          "position",
+          "deleted"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Absent for a starting category: the app names it."
+          },
+          "position": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Change": {
         "oneOf": [
           {
@@ -337,6 +645,65 @@
               },
               "value": {
                 "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "place"
+                ]
+              },
+              "value": {
+                "$ref": "#/components/schemas/Place"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "category"
+                ]
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Ordered from the store, not yet bought.",
+            "required": [
+              "value",
+              "field"
+            ],
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "in_basket"
+                ]
+              },
+              "value": {
+                "type": "boolean",
+                "description": "Ordered from the store, not yet bought."
               }
             }
           }
@@ -401,9 +768,17 @@
           "id",
           "name",
           "checked",
-          "deleted"
+          "deleted",
+          "place",
+          "in_basket"
         ],
         "properties": {
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "checked": {
             "type": "boolean"
           },
@@ -413,8 +788,14 @@
           "id": {
             "type": "string"
           },
+          "in_basket": {
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
           },
           "quantity": {
             "oneOf": [
@@ -453,6 +834,69 @@
           }
         ]
       },
+      "Place": {
+        "type": "object",
+        "description": "Where an item is bought: at `store`, or anywhere but `except`, or just anywhere.",
+        "properties": {
+          "except": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "once": {
+            "type": "boolean",
+            "description": "For this purchase only (\"need it sooner\"): not remembered as the product's usual place."
+          },
+          "store": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "Product": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "aliases",
+          "place",
+          "purchases",
+          "deleted"
+        ],
+        "properties": {
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "category": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "place": {
+            "$ref": "#/components/schemas/Place"
+          },
+          "purchases": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
       "Quantity": {
         "type": "object",
         "required": [
@@ -488,6 +932,10 @@
             },
             "description": "Oldest first. A retry must include every change already sent but not yet answered:\nthe response covers only what changed after `since`."
           },
+          "resync": {
+            "type": "boolean",
+            "description": "Send everything again, without distrusting queued changes: an updated app asks this to\nfill the fields its older version did not store."
+          },
           "since": {
             "type": "integer",
             "format": "int64",
@@ -503,13 +951,22 @@
           "full",
           "items",
           "aliases",
-          "conflicts"
+          "conflicts",
+          "stores",
+          "categories",
+          "products"
         ],
         "properties": {
           "aliases": {
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/Alias"
+            }
+          },
+          "categories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Category"
             }
           },
           "conflicts": {
@@ -533,9 +990,89 @@
               "$ref": "#/components/schemas/Item"
             }
           },
+          "products": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Product"
+            }
+          },
           "revision": {
             "type": "integer",
             "format": "int64"
+          },
+          "stores": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Store"
+            },
+            "description": "The catalog: what changed, or all of it with `full`. Deleted entries say so."
+          }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "description": "Weekdays, 0 for Monday.",
+        "required": [
+          "deadline",
+          "delivery"
+        ],
+        "properties": {
+          "deadline": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "delivery": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
+      "Store": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "category_order",
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean"
+          },
+          "category_order": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Categories as met in this store. Those not listed follow, in the household's order."
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "once": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WeekSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "schedule": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Schedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -595,6 +1132,31 @@
           },
           "name": {
             "type": "string"
+          }
+        }
+      },
+      "WeekSchedule": {
+        "type": "object",
+        "description": "Replaces the usual schedule for the order whose deadline falls in one week.",
+        "required": [
+          "week",
+          "deadline",
+          "delivery"
+        ],
+        "properties": {
+          "deadline": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "delivery": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "week": {
+            "type": "string",
+            "description": "The Monday of that week, `YYYY-MM-DD`."
           }
         }
       }

@@ -20,6 +20,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One change to the stores, categories or products. The phone then syncs to receive it. */
+        post: operations["catalog_route"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/devices": {
         parameters: {
             query?: never;
@@ -95,8 +112,10 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         Action: {
+            category?: string | null;
             item_id: string;
             name: string;
+            place?: components["schemas"]["Place"] | null;
             quantity?: components["schemas"]["Quantity"] | null;
             /** @enum {string} */
             type: "add";
@@ -119,6 +138,62 @@ export interface components {
             alias: string;
             item_id: string;
         };
+        CatalogChange: {
+            archived: boolean;
+            id: string;
+            name: string;
+            /** @enum {string} */
+            type: "store";
+        } | {
+            id: string;
+            once?: components["schemas"]["WeekSchedule"] | null;
+            schedule?: components["schemas"]["Schedule"] | null;
+            /** @enum {string} */
+            type: "store_schedule";
+        } | {
+            category_order: string[];
+            id: string;
+            /** @enum {string} */
+            type: "store_order";
+        } | {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            type: "category";
+        } | {
+            ids: string[];
+            /** @enum {string} */
+            type: "category_order";
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "category_delete";
+        } | {
+            aliases: string[];
+            category?: string | null;
+            id: string;
+            name: string;
+            place: components["schemas"]["Place"];
+            /** @enum {string} */
+            type: "product";
+        } | {
+            from: string;
+            into: string;
+            /** @enum {string} */
+            type: "product_merge";
+        } | {
+            id: string;
+            /** @enum {string} */
+            type: "product_delete";
+        };
+        Category: {
+            deleted: boolean;
+            id: string;
+            /** @description Absent for a starting category: the app names it. */
+            name?: string | null;
+            /** Format: int64 */
+            position: number;
+        };
         Change: {
             /** @enum {string} */
             field: "name";
@@ -130,6 +205,19 @@ export interface components {
         } | {
             /** @enum {string} */
             field: "checked";
+            value: boolean;
+        } | {
+            /** @enum {string} */
+            field: "place";
+            value: components["schemas"]["Place"];
+        } | {
+            /** @enum {string} */
+            field: "category";
+            value: string | null;
+        } | {
+            /** @enum {string} */
+            field: "in_basket";
+            /** @description Ordered from the store, not yet bought. */
             value: boolean;
         };
         Conflict: {
@@ -149,10 +237,13 @@ export interface components {
             user_name: string;
         };
         Item: {
+            category?: string | null;
             checked: boolean;
             deleted: boolean;
             id: string;
+            in_basket: boolean;
             name: string;
+            place: components["schemas"]["Place"];
             quantity?: components["schemas"]["Quantity"] | null;
         };
         Op: components["schemas"]["Action"] & {
@@ -168,6 +259,23 @@ export interface components {
             /** @description Unique per change, so it can be resent. */
             id: string;
         };
+        /** @description Where an item is bought: at `store`, or anywhere but `except`, or just anywhere. */
+        Place: {
+            except?: string | null;
+            /** @description For this purchase only ("need it sooner"): not remembered as the product's usual place. */
+            once?: boolean;
+            store?: string | null;
+        };
+        Product: {
+            aliases: string[];
+            category?: string | null;
+            deleted: boolean;
+            id: string;
+            name: string;
+            place: components["schemas"]["Place"];
+            /** Format: int64 */
+            purchases: number;
+        };
         Quantity: {
             /** Format: double */
             amount: number;
@@ -182,6 +290,11 @@ export interface components {
              */
             ops?: components["schemas"]["Op"][];
             /**
+             * @description Send everything again, without distrusting queued changes: an updated app asks this to
+             *     fill the fields its older version did not store.
+             */
+            resync?: boolean;
+            /**
              * Format: int64
              * @description Send back what changed after this revision.
              */
@@ -189,6 +302,7 @@ export interface components {
         };
         Response: {
             aliases: components["schemas"]["Alias"][];
+            categories: components["schemas"]["Category"][];
             /** @description All open notices for this person (not only new ones). */
             conflicts: components["schemas"]["Conflict"][];
             /** @description Send back with `since`. */
@@ -200,8 +314,27 @@ export interface components {
              */
             full: boolean;
             items: components["schemas"]["Item"][];
+            products: components["schemas"]["Product"][];
             /** Format: int64 */
             revision: number;
+            /** @description The catalog: what changed, or all of it with `full`. Deleted entries say so. */
+            stores: components["schemas"]["Store"][];
+        };
+        /** @description Weekdays, 0 for Monday. */
+        Schedule: {
+            /** Format: int32 */
+            deadline: number;
+            /** Format: int32 */
+            delivery: number;
+        };
+        Store: {
+            archived: boolean;
+            /** @description Categories as met in this store. Those not listed follow, in the household's order. */
+            category_order: string[];
+            id: string;
+            name: string;
+            once?: components["schemas"]["WeekSchedule"] | null;
+            schedule?: components["schemas"]["Schedule"] | null;
         };
         Token: {
             device_id: string;
@@ -219,6 +352,15 @@ export interface components {
             id: string;
             is_admin: boolean;
             name: string;
+        };
+        /** @description Replaces the usual schedule for the order whose deadline falls in one week. */
+        WeekSchedule: {
+            /** Format: int32 */
+            deadline: number;
+            /** Format: int32 */
+            delivery: number;
+            /** @description The Monday of that week, `YYYY-MM-DD`. */
+            week: string;
         };
     };
     responses: never;
@@ -251,6 +393,52 @@ export interface operations {
                 };
             };
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    catalog_route: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CatalogChange"];
+            };
+        };
+        responses: {
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another product already has that name */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
