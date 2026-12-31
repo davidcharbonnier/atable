@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/davidcharbonnier/atable/compare/server-v0.2.0...server-v0.3.0) (2026-12-31)
+
+
+### Features
+
+* **server:** add stores, schedules, categories and product cleanup ([8bb28ee](https://github.com/davidcharbonnier/atable/commit/8bb28eed13902a0a563144bbe597c3554eae5197))
+
 ## [0.2.0](https://github.com/davidcharbonnier/atable/compare/server-v0.1.0...server-v0.2.0) (2026-12-30)
 
 
