@@ -24,6 +24,16 @@ export function useTheme() {
     notice: { backgroundColor: colors.warn, marginHorizontal: 12, marginTop: 8, borderRadius: 10, padding: 12 },
     actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 20 },
     form: { padding: 16, gap: 10 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    chipBar: { gap: 8, paddingHorizontal: 16, paddingVertical: 6 },
+    chip: { borderRadius: 18, borderWidth: 1, borderColor: colors.accent, paddingHorizontal: 12, minHeight: 36, justifyContent: 'center' },
+    chipOn: { backgroundColor: colors.accent },
+    chipText: { color: colors.accent, fontSize: 15 },
+    chipTextOn: { color: colors.onAccent, fontSize: 15, fontWeight: '600' },
+    section: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 12 },
+    sectionTitle: { fontSize: 14, fontWeight: '700', color: colors.dim, textTransform: 'uppercase' },
+    editor: { flexGrow: 0, maxHeight: '65%' },
+    links: { flexDirection: 'row', gap: 20 },
   });
   return { colors, styles };
 }

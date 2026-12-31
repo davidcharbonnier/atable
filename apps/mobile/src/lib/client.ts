@@ -1,6 +1,6 @@
 import createClient from 'openapi-fetch';
 import type { paths } from './api-types.ts';
-import { type Db, receive, request } from './store.ts';
+import { type CatalogChange, type Db, receive, request } from './store.ts';
 
 /** Sent with each sync, so the server can say when this app is too old. */
 export const PROTOCOL = 1;
@@ -40,7 +40,7 @@ export async function isServer(baseUrl: string): Promise<boolean> {
   }
 }
 
-export type SyncResult = 'ok' | 'unreachable' | 'login' | 'outdated' | 'error';
+export type SyncResult = 'ok' | 'unreachable' | 'login' | 'outdated' | 'oldServer' | 'error';
 
 /** One exchange with the server. A failure changes nothing: the queue is sent again next time. */
 export async function syncOnce(
@@ -65,5 +65,30 @@ export async function syncOnce(
     return 'ok';
   }
   if (response.status === 401) return 'login';
+  // A server that cannot read what this app sends is older than the app.
+  if (response.status === 422) return 'oldServer';
   return response.status === 426 ? 'outdated' : 'error';
+}
+
+export type CatalogResult = 'ok' | 'unreachable' | 'login' | 'taken' | 'oldServer' | 'error';
+
+/** One change to the stores, categories or products. Online only: nothing is queued. */
+export async function changeCatalog(
+  baseUrl: string,
+  token: string,
+  change: CatalogChange,
+): Promise<CatalogResult> {
+  let response;
+  try {
+    ({ response } = await api(baseUrl, token).POST('/catalog', { body: change }));
+  } catch {
+    return 'unreachable';
+  }
+  if (response.ok) return 'ok';
+  if (response.status === 401) return 'login';
+  // Creating or renaming never misses its entry: a 404 then means the server has no catalog.
+  if (response.status === 404) {
+    return change.type === 'store' || change.type === 'category' ? 'oldServer' : 'error';
+  }
+  return response.status === 409 ? 'taken' : 'error';
 }

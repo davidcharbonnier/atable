@@ -1,24 +1,51 @@
 import { useState } from 'react';
-import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, SectionList, Text, TextInput, View } from 'react-native';
 import { t } from '../i18n.ts';
 import { db, newId } from '../lib/device.ts';
+import {
+  findProduct, normal, orders, sections, storeOf, suggestions, today, visibleIn, waits,
+} from '../lib/list.ts';
 import { formatQuantity, parseItem } from '../lib/parse.ts';
-import { type Action, type Item, type Notice, type Seen, view } from '../lib/store.ts';
+import {
+  type Action, type Category, getMeta, type Item, type Notice, type Product, type Quantity,
+  type Seen, setMeta, type Store,
+} from '../lib/store.ts';
 import { useTheme } from '../theme.ts';
+import { Chip } from './Chips.tsx';
+import { ItemEditor } from './ItemEditor.tsx';
+import { categoryName, dayName, placeName } from './labels.ts';
 import { NoticeCard } from './Notices.tsx';
 
 type Props = {
   items: Item[];
+  stores: Store[];
+  categories: Category[];
+  products: Product[];
   notices: Notice[];
   act: (actions: Action[], seen?: Seen) => void;
 };
 
-export function ListScreen({ items, notices, act }: Props) {
+export function ListScreen({ items, stores, categories, products, notices, act }: Props) {
   const { styles, colors } = useTheme();
   const [text, setText] = useState('');
+  const [storeId, setStoreId] = useState(() => getMeta(db, 'store') ?? '');
   // The item as it was tapped. Its form sits above the list, whose rows stay live: the form
   // hides nothing and survives its line being merged or deleted.
   const [editing, setEditing] = useState<Item | null>(null);
+
+  const active = stores.filter((s) => !s.archived);
+  // The store being shopped, if any.
+  const here = active.find((s) => s.id === storeId);
+  const shown = here ? items.filter((i) => visibleIn(i.place, here, stores)) : items;
+  const bought = shown.filter((i) => i.checked);
+  const day = today();
+  const order = here && orders(here, day);
+  const parsed = parseItem(text);
+
+  function choose(id: string) {
+    setStoreId(id);
+    setMeta(db, 'store', id);
+  }
 
   // Deleting from a notice also closes that line's form: a later save would be ignored.
   function answer(actions: Action[]) {
@@ -26,15 +53,79 @@ export function ListScreen({ items, notices, act }: Props) {
     act(actions);
   }
 
-  function add() {
-    const { name, quantity } = parseItem(text);
+  function add(name: string, quantity: Quantity | null) {
     if (!name) return;
-    act([{ type: 'add', item_id: newId(), name, quantity }]);
+    // Added while shopping a store its line would not show in: here, this time.
+    const product = findProduct(products, name);
+    const listed = items.find((i) => !i.checked && (product
+      ? findProduct(products, i.name) === product
+      : normal(i.name) === normal(name)));
+    const place = here && !visibleIn(listed ? listed.place : product?.place, here, stores)
+      ? { store: here.id, once: true }
+      : undefined;
+    act([{ type: 'add', item_id: newId(), name, quantity, place }]);
     setText('');
   }
 
-  // Still to buy first; the order otherwise never jumps around.
-  const sorted = [...items].sort((a, b) => Number(a.checked) - Number(b.checked));
+  const set = (item: Item, change: Extract<Action, { type: 'set' }>) => act([change]);
+
+  const row = (item: Item) => {
+    const store = storeOf(item.place, stores);
+    const waiting = waits(item, store, day);
+    const detail = [
+      here ? null : placeName(item.place, stores),
+      waiting ? t.nextOrder : null,
+    ].filter(Boolean).join(' · ');
+    return (
+      <View style={styles.row}>
+        <Pressable
+          accessibilityRole="checkbox"
+          accessibilityState={{ checked: item.checked }}
+          accessibilityLabel={item.name}
+          hitSlop={12}
+          style={[styles.box, item.checked && styles.boxOn]}
+          onPress={() =>
+            set(item, { type: 'set', item_id: item.id, field: 'checked', value: !item.checked })
+          }
+        >
+          {item.checked && <Text style={styles.tick}>✓</Text>}
+        </Pressable>
+        <Pressable style={styles.grow} onPress={() => setEditing(item)}>
+          <Text style={[styles.text, item.checked && styles.done]}>{item.name}</Text>
+          {!!detail && <Text style={styles.dim}>{detail}</Text>}
+          {waiting && (
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => set(item, {
+                type: 'set', item_id: item.id, field: 'place',
+                value: { except: store!.id, once: true },
+              })}
+            >
+              <Text style={styles.link}>{t.sooner}</Text>
+            </Pressable>
+          )}
+        </Pressable>
+        <Text style={styles.dim}>{formatQuantity(item.quantity)}</Text>
+        {store?.schedule && !item.checked && (
+          <Chip
+            label={t.basket}
+            selected={item.inBasket}
+            onPress={() => set(item, {
+              type: 'set', item_id: item.id, field: 'in_basket', value: !item.inBasket,
+            })}
+          />
+        )}
+      </View>
+    );
+  };
+
+  const data = [
+    ...sections(shown, categories, here).map((s) => ({
+      key: s.category?.id ?? '', title: categoryName(s.category), data: s.data,
+    })),
+    ...(bought.length ? [{ key: 'bought', title: t.boughtSection, data: bought }] : []),
+  ];
+  const offered = suggestions(products, items, parsed.name);
 
   return (
     <View style={styles.grow}>
@@ -43,20 +134,70 @@ export function ListScreen({ items, notices, act }: Props) {
           style={[styles.input, styles.grow]}
           value={text}
           onChangeText={setText}
-          onSubmitEditing={add}
+          onSubmitEditing={() => add(parsed.name, parsed.quantity)}
           submitBehavior="submit"
           placeholder={t.addPlaceholder}
           placeholderTextColor={colors.dim}
         />
-        <Pressable style={styles.button} accessibilityRole="button" onPress={add}>
+        <Pressable
+          style={styles.button}
+          accessibilityRole="button"
+          onPress={() => add(parsed.name, parsed.quantity)}
+        >
           <Text style={styles.buttonText}>{t.add}</Text>
         </Pressable>
       </View>
-      {editing && (
-        <Editor key={editing.id} item={editing} act={act} close={() => setEditing(null)} />
+      {offered.length > 0 && (
+        <View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.chipBar}
+          >
+            {offered.map((p) => (
+              <Chip key={p.id} label={`+ ${p.name}`} onPress={() => add(p.name, parsed.quantity)} />
+            ))}
+          </ScrollView>
+        </View>
       )}
-      <FlatList
-        data={sorted}
+      {active.length > 0 && (
+        <View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.chipBar}
+          >
+            <Chip label={t.all} selected={!here} onPress={() => choose('')} />
+            {active.map((s) => (
+              <Chip key={s.id} label={s.name} selected={s === here} onPress={() => choose(s.id)} />
+            ))}
+          </ScrollView>
+        </View>
+      )}
+      {order?.pending && (
+        <Text style={[styles.dim, styles.section]}>
+          {`${t.awaiting} : ${dayName(order.pending.delivery)}`}
+        </Text>
+      )}
+      {order?.next && (
+        <Text style={[styles.dim, styles.section]}>
+          {`${t.orderBy} ${dayName(order.next.deadline)} · ${t.delivery} ${dayName(order.next.delivery)}`}
+        </Text>
+      )}
+      {editing && (
+        <ItemEditor
+          key={editing.id}
+          item={editing}
+          stores={stores}
+          categories={categories}
+          act={act}
+          close={() => setEditing(null)}
+        />
+      )}
+      <SectionList
+        sections={data}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
@@ -64,109 +205,35 @@ export function ListScreen({ items, notices, act }: Props) {
             {notices.map((notice) => {
               // A notice can be about a line this phone no longer shows.
               const item = items.find((i) => i.id === notice.itemId);
-              return item && <NoticeCard key={notice.id} notice={notice} item={item} act={answer} />;
+              return item && (
+                <NoticeCard
+                  key={notice.id}
+                  notice={notice}
+                  item={item}
+                  stores={stores}
+                  categories={categories}
+                  act={answer}
+                />
+              );
             })}
           </>
         }
         ListEmptyComponent={<Text style={[styles.dim, styles.form]}>{t.empty}</Text>}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{ checked: item.checked }}
-              accessibilityLabel={item.name}
-              hitSlop={12}
-              style={[styles.box, item.checked && styles.boxOn]}
-              onPress={() =>
-                act([{ type: 'set', item_id: item.id, field: 'checked', value: !item.checked }])
-              }
-            >
-              {item.checked && <Text style={styles.tick}>✓</Text>}
-            </Pressable>
-            <Pressable style={styles.grow} onPress={() => setEditing(item)}>
-              <Text style={[styles.text, item.checked && styles.done]}>{item.name}</Text>
-            </Pressable>
-            <Text style={styles.dim}>{formatQuantity(item.quantity)}</Text>
+        renderSectionHeader={({ section }) => (
+          <View style={styles.section}>
+            <Text style={styles.sectionTitle}>{section.title}</Text>
+            {section.key === 'bought' && (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => act(bought.map((i) => ({ type: 'delete', item_id: i.id })))}
+              >
+                <Text style={styles.link}>{t.removeBought}</Text>
+              </Pressable>
+            )}
           </View>
         )}
+        renderItem={({ item }) => row(item)}
       />
-    </View>
-  );
-}
-
-type EditorProps = { item: Item; act: Props['act']; close: () => void };
-
-function Editor({ item, act, close }: EditorProps) {
-  const { styles, colors } = useTheme();
-  // As the form opened: a sync meanwhile must not turn an untouched field into a change, nor
-  // let a change overwrite a value the user never saw.
-  const [before] = useState(() => ({
-    seen: view(db, item.id),
-    name: item.name,
-    amount: String(item.quantity?.amount ?? ''),
-    unit: item.quantity?.unit ?? '',
-  }));
-  const [name, setName] = useState(before.name);
-  const [amount, setAmount] = useState(before.amount);
-  const [unit, setUnit] = useState(before.unit);
-  const [invalid, setInvalid] = useState(false);
-
-  // Only what the user touched is sent: an untouched field must not conflict.
-  function save() {
-    const changes: Action[] = [];
-    const changed = amount !== before.amount || unit !== before.unit;
-    const number = Number(amount.replace(',', '.'));
-    const unitAlone = !amount.trim() && !!unit.trim();
-    if (changed && (unitAlone || !(Number.isFinite(number) && number >= 0))) {
-      return setInvalid(true);
-    }
-    if (name.trim() && name.trim() !== before.name) {
-      changes.push({ type: 'set', item_id: item.id, field: 'name', value: name.trim() });
-    }
-    if (changed) {
-      const value = amount.trim() ? { amount: number, unit: unit.trim() || null } : null;
-      changes.push({ type: 'set', item_id: item.id, field: 'quantity', value });
-    }
-    act(changes, before.seen);
-    close();
-  }
-
-  return (
-    <View style={styles.form}>
-      <TextInput style={styles.input} value={name} onChangeText={setName} accessibilityLabel={t.name} />
-      <View style={styles.actions}>
-        <TextInput
-          style={[styles.input, styles.grow]}
-          value={amount}
-          onChangeText={(text) => (setAmount(text), setInvalid(false))}
-          keyboardType="decimal-pad"
-          placeholder={t.quantity}
-          placeholderTextColor={colors.dim}
-        />
-        <TextInput
-          style={[styles.input, styles.grow]}
-          value={unit}
-          onChangeText={(text) => (setUnit(text), setInvalid(false))}
-          autoCapitalize="none"
-          placeholder={t.unit}
-          placeholderTextColor={colors.dim}
-        />
-      </View>
-      {invalid && <Text style={styles.text}>{t.badQuantity}</Text>}
-      <View style={styles.actions}>
-        <Pressable accessibilityRole="button" onPress={save}>
-          <Text style={styles.link}>{t.save}</Text>
-        </Pressable>
-        <Pressable accessibilityRole="button" onPress={close}>
-          <Text style={styles.link}>{t.cancel}</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => (act([{ type: 'delete', item_id: item.id }], before.seen), close())}
-        >
-          <Text style={styles.link}>{t.delete}</Text>
-        </Pressable>
-      </View>
     </View>
   );
 }

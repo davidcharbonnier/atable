@@ -29,11 +29,15 @@ all jobs skips the APK, because the release already exists.
 2. Allow reading the Wi-Fi name.
 3. Log in with Home Assistant.
 
+Update the server before the app. Stores, categories and products are edited under **Manage**,
+which needs the server; the list itself works offline.
+
 ## Where things are
 
 | File | What |
 |---|---|
 | `src/lib/store.ts` | The local list, the queue of changes, merging the server's answer |
+| `src/lib/list.ts` | What a store's view shows, category order, order deadlines, suggestions |
 | `src/lib/client.ts` | One exchange with the server |
 | `src/lib/live.ts` | Hearing from the server that something changed |
 | `src/lib/useSync.ts`, `serial.ts` | When to sync, never two at once |
